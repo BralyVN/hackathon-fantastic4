@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# iOS / Xcode
+xcuserdata/
+DerivedData/
+
+# Firebase và bí mật (repo công khai)
+google-services.json
+GoogleService-Info.plist
+.env
