@@ -20,8 +20,11 @@ final class BongView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false; backgroundColor = .clear; alpha = 0
-        nen.fillColor = UIColor(0x1B, 0x18, 0x40).cgColor; nen.strokeColor = UIColor(0xFF, 0xD6, 0x8C).cgColor
+        // lampPromptBox8 của bản 21/12: nền #211d43, viền #ffda89, bóng đổ #110928a8 lệch 2 nhoè 5
+        nen.fillColor = UIColor(hex: "#211d43").cgColor; nen.strokeColor = UIColor(hex: "#ffda89").cgColor
         nen.lineWidth = dp(2); nen.lineJoin = .round
+        layer.shadowColor = UIColor(0x11, 0x09, 0x28).cgColor; layer.shadowOpacity = Float(0xa8) / 255
+        layer.shadowOffset = CGSize(width: 0, height: 2); layer.shadowRadius = 2.5
         muiNen.fillColor = nen.fillColor; muiNen.strokeColor = nen.fillColor; muiNen.lineWidth = dp(3)
         muiVien.fillColor = nil; muiVien.strokeColor = nen.strokeColor; muiVien.lineWidth = dp(2); muiVien.lineJoin = .round
         for l in [nen, muiNen, muiVien] { layer.addSublayer(l) }

@@ -42,6 +42,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         super.viewDidLoad()
         view.backgroundColor = Ui.NIGHT
         Dp.update(UIScreen.main.bounds.size)
+        moApp()
 
         game = GameView(kit: kit, sfx: sfx)
         game.levels = levels; game.progress = progress; game.host = self
@@ -51,7 +52,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         hudV.onBack = { [weak self] in self?.veLui() }
         hudV.onSound = { [weak self] in self?.doiAm() }
         hudV.onUndo = { [weak self] in self?.game.lui() }
-        hudV.onReset = { [weak self] in self?.hoiLai(true) { self?.game.restart() } }
+        hudV.onReset = { [weak self] in self?.hoiLai(true) { self?.game.nguon = "restart"; self?.game.restart() } }
         hudV.onHint = { [weak self] in self?.game.bamGoiY() }
         hudV.onHelp = { [weak self] in self?.moLuat() }
         hudV.setSound(sfx.amBat)
@@ -80,7 +81,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         if tv > 0 {
             for i in 0..<tv where progress.stars(i) == 0 { progress.setStars(i, 3) }
             if progress.vi.optInt("vv") < 2 { progress.vi.put("vv", 2); progress.save() }
-            thapThu = WinInfo(i: tv - 1, stars: 3, moi: true, hoa: true, reward: Reward(n: 0, vung: 0, lai: false))
+            thapThu = WinInfo(i: tv - 1, stars: 3, moi: true, hoa: true, reward: Reward(n: 0, vung: 0, lai: false), old: 0)
         }
         #endif
         // bản thử: -man 25 → mở thẳng Màn 25, bỏ qua khu vườn (như ?man= của bản web), không đổi tiến độ đã lưu
@@ -91,6 +92,9 @@ final class GameController: UIViewController, AppHost, GameHost {
         // vào màn đang dở (hoặc màn mới nhất đã mở); đã biết khu vườn thì mở vườn trước
         let li = man > 0 ? man - 1 : min(Prefs.int("li", 0), progress.unlocked())
         game.load(li)
+        #if DEBUG
+        if DoDai.bat { DoDai.shared.man = { [weak self] in self?.game.li ?? 0 }; DoDai.shared.batDau(); canhDai() }
+        #endif
         let moVuon = man == 0 && progress.soThang() >= 5
         // màn tải khi mở app; bản thử mở thẳng một màn (-man, -thuLop, -xemThang, -chup, -thuThang) thì bỏ qua như ?man= của web
         var coTai = true
@@ -147,8 +151,8 @@ final class GameController: UIViewController, AppHost, GameHost {
         let tc = TopBar.cao, bc = BottomBar.cao
         hudV.top.frame = CGRect(x: s.left, y: s.top, width: b.width - s.left - s.right, height: tc)
         hudV.bottom.frame = CGRect(x: s.left, y: b.height - max(s.bottom, dp(8)) - bc, width: b.width - s.left - s.right, height: bc)
-        // màn dạy không có thanh sao (Android: luot GONE nên thanh trên thấp lại), bàn chơi được rộng chỗ hơn
-        let pt = s.top + tc - (dayCu ? dp(52) : 0), pb = b.height - hudV.bottom.frame.minY
+        // bản 21/12: màn dạy cũng có thanh sao (3 sao + đốm theo kịch bản) nên thanh trên giữ nguyên chiều cao
+        let pt = s.top + tc, pb = b.height - hudV.bottom.frame.minY
         if game.padTop != pt || game.padBottom != pb { game.padTop = pt; game.padBottom = pb; game.layoutBoard() }
         let bw = b.width - dp(40)
         let bs = hudV.baoV.sizeThatFits(CGSize(width: bw, height: 400))
@@ -160,6 +164,7 @@ final class GameController: UIViewController, AppHost, GameHost {
 
     // ---------- vòng đời ----------
     func vaoNen() {
+        if overlay.isHidden && cardHost.isHidden { game?.doNen() }
         game?.pause(); sfx.pauseMusic()
         if progress.vi.optInt("tb") == 1 && tbQuyen && !chuaVuon() { Nhac.lenLich(progress, levels.count) }
     }
@@ -171,8 +176,37 @@ final class GameController: UIViewController, AppHost, GameHost {
         docQuyen()
     }
     override func viewDidAppear(_ animated: Bool) {
+        // app_ready: lần đầu màn hình chạm được sau khi mở app
+        if !daSan { daSan = true; DispatchQueue.main.async { Do.su("app_ready", ["load_ms": GameController.msTuLucMo(), "is_first_open": self.moLanDau]) } }
         // bàn chơi đứng yên dưới màn tải, chạy khi màn tải xong
         super.viewDidAppear(animated); if overlay.isHidden && !game.isHidden && manTai == nil { game.resume() } }
+
+    // ---------- đo (Do.swift) ----------
+    private var moLanDau = false, daSan = false
+    /** garden_open.source: app_open, win_card, first_time, lose_card, back_button. */
+    var vuonNguon = "app_open"
+    /** game_open + thuộc tính người chơi lúc mở app (moApp của bản Android). */
+    private func moApp() {
+        Do.initDo()
+        moLanDau = Do.lanDau("first_open")
+        if moLanDau { Do.nguoi("ram_class", Do.ramClass()) }
+        Do.nguoi("app_language", Chu.ngu); Do.nguoi("max_level", String(maxLevel()))
+        Do.nguoi("tutorial_done", (0..<5).allSatisfy { progress.stars($0) > 0 } ? "1" : "0")
+        let cai = (try? FileManager.default.attributesOfItem(atPath: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path)[.creationDate] as? Date) ?? Date()
+        Do.su("game_open", ["language": Chu.ngu, "is_first_open": moLanDau, "max_level": maxLevel(), "dew_balance": progress.suong,
+            "source": "launcher", "days_since_install": Int(Date().timeIntervalSince(cai) / 86400)])
+    }
+    /** Màn cao nhất đã thắng (1–100). */
+    private func maxLevel() -> Int { (0..<levels.count).last { progress.stars($0) > 0 }.map { $0 + 1 } ?? 0 }
+    /** Mili giây từ lúc tiến trình bắt đầu. */
+    static func msTuLucMo() -> Int {
+        var kp = kinfo_proc(); var sz = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &kp, &sz, nil, 0) == 0 else { return 0 }
+        let t = kp.kp_proc.p_un.__p_starttime
+        let bd = Double(t.tv_sec) + Double(t.tv_usec) / 1e6
+        return max(0, Int((Date().timeIntervalSince1970 - bd) * 1000))
+    }
 
     private func docQuyen() {
         UNUserNotificationCenter.current().getNotificationSettings { s in
@@ -188,6 +222,7 @@ final class GameController: UIViewController, AppHost, GameHost {
     func haptic(_ style: String) { Rung.buzz(style) }
 
     func playLevel(_ i: Int) {
+        if !overlay.isHidden && game.nguon == "app_open" { game.nguon = "garden" }
         showOverlay(nil); showCard(nil)
         let n = i.clamped(0, levels.count - 1)
         Prefs.set("li", n)
@@ -199,18 +234,40 @@ final class GameController: UIViewController, AppHost, GameHost {
     private func luatMoi(_ li: Int) {
         guard overlay.isHidden, cardHost.isHidden, game.li == li, let k = TheLuat.can(li) else { return }
         showCard(TheLuat.the(k) { [weak self] in self?.showCard(nil) })
+        #if DEBUG
+        if DoDai.bat { after(3) { [weak self] in if self?.game.li == li { self?.showCard(nil) } } }
+        #endif
     }
+    #if DEBUG
+    /** -choiDai: thắng thì 7 s sau sang màn kế (hết màn quay về Màn 6); hết đốm thì chơi lại; kẹt quá 150 s ở một màn thì bỏ qua. */
+    private var daiLi = -1, daiLuc = Date()
+    private func canhDai() {
+        after(5) { [weak self] in
+            guard let s = self else { return }
+            if s.game.li != s.daiLi { s.daiLi = s.game.li; s.daiLuc = Date() }
+            else if Date().timeIntervalSince(s.daiLuc) > 150 { s.daiSang(s.game.li) }
+            s.canhDai()
+        }
+    }
+    private func daiSang(_ i: Int) { playLevel(i + 1 >= levels.count ? 5 : i + 1) }
+    #endif
 
     func openGarden(thap: WinInfo?) {
+        Do.su("garden_open", ["garden": progress.unlocked() / 20 + 1, "source": vuonNguon, "lamps_lit": progress.soThang()])
+        Do.man("garden"); vuonNguon = "back_button"
         showCard(nil)
         showOverlay(GardenScreen(app: self, thap: thap, moCaiDat: { [weak self] in if let s = self { CaiDat.mo(s) } }))
         // đã qua phần giới thiệu vườn: mời bật lời nhắc (tối đa 2 lần)
-        if progress.vi.optInt("vv") >= 2 { after(thap != nil ? 5 : 1.5) { [weak self] in self?.moiNhac(0) } }
+        // bản 21/12 (§4.3): chỉ mời khi người chơi vẫn ở khu vườn của đúng lần vào này (phien === lanVaoVuon), tránh hiện muộn sau khi đã rời vườn
+        lanVaoVuon += 1; let phien = lanVaoVuon
+        if progress.vi.optInt("vv") >= 2 { after(thap != nil ? 5 : 1.5) { [weak self] in self?.moiNhac(0, phien: phien) } }
     }
+    /** Đếm số lần mở khu vườn (lanVaoVuon của web). */
+    private var lanVaoVuon = 0
 
     func showOverlay(_ v: UIView?) {
         overlay.subviews.forEach { $0.removeFromSuperview() }
-        guard let v = v else { overlay.isHidden = true; game.resume(); hud(); return }
+        guard let v = v else { overlay.isHidden = true; game.resume(); hud(); if cardHost.isHidden { Do.man("level") }; return }
         v.frame = overlay.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.addSubview(v); overlay.isHidden = false
         view.bringSubviewToFront(overlay); view.bringSubviewToFront(cardHost)
@@ -319,6 +376,8 @@ final class GameController: UIViewController, AppHost, GameHost {
                 default:
                     c.requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in
                         DispatchQueue.main.async {
+                            Do.su("notif_optin", ["step": ok ? "os_granted" : "os_denied", "ask_count": self.progress.vi.optInt("tbh"), "max_level": self.maxLevel()])
+                            Do.nguoi("notif_on", ok ? "1" : "0")
                             self.tbQuyen = ok
                             if !ok { self.progress.vi.put("tb", 0); self.progress.vi.put("tbh", 2); self.progress.save() }
                             self.refreshTexts()
@@ -330,10 +389,11 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
 
     /** Thẻ mời bật lời nhắc: tối đa 2 lần (lần đầu ra vườn, rồi sau khi thắng màn 15). Đang có thẻ khác thì đợi. */
-    private func moiNhac(_ lan: Int) {
+    private func moiNhac(_ lan: Int, phien: Int) {
         let v = progress.vi, hoi = v.optInt("tbh")
         if v.optInt("tb") == 1 || hoi >= 2 || hoi == 1 && progress.stars(14) == 0 { return }
-        if !cardHost.isHidden { if lan < 15 { after(2) { [weak self] in self?.moiNhac(lan + 1) } }; return }
+        guard phien == lanVaoVuon, dangOVuon() else { return }
+        if !cardHost.isHidden { if lan < 15 { after(2) { [weak self] in self?.moiNhac(lan + 1, phien: phien) } }; return }
         v.put("tbh", hoi + 1); progress.save()
         showCard(Cards.moiNhac(app: self, bat: { [weak self] in self?.showCard(nil); self?.batNhac(tuCaiDat: false) }, sau: { [weak self] in self?.showCard(nil) }))
     }
@@ -370,6 +430,8 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
     /** Nút "?" (F20, Intro.helpCard(tuMan = true) của bản Android): bảng Luật chơi chỉ có thẻ vuốt và nút Xong. */
     func moLuat() {
+        Do.su("rules_open", ["source": "in_level", "level": game.li + 1, "has_new": BangLuat.coMoi(self)])
+        Do.man("rules")
         sfx.play("go", vol: 0.6)
         showCard(BangLuat.bang(self, co: game.coTrongMan(), daXem: { [weak self] in self?.hud() }) { [weak self] in self?.showCard(nil) })
     }
@@ -381,7 +443,9 @@ final class GameController: UIViewController, AppHost, GameHost {
         guard !text.isEmpty else { return }
         let top = hudV.top, sanCao = hudV.bottom.frame.minY - top.frame.maxY
         let y = top.frame.minY + top.luot.frame.maxY + max(23, min(36, sanCao * 0.032))
-        hudV.khen(text, theo: theo, giua: view.bounds.midX, y: y, rong: view.bounds.width)
+        // bản 21/12 (§6.1): chữ khen của đàn cuối (thắng màn) chỉ 1020 ms thay vì 1120 ms
+        let thang = game.winning || game.conLai().isEmpty
+        hudV.khen(text, theo: theo, giua: view.bounds.midX, y: y, rong: view.bounds.width, dai: thang ? 1.02 : 1.12)
     }
     /** Chấm lượt 15 điểm rời ô vừa dùng trên thanh lượt, vòng ra một bên rồi lao vào đèn vừa chạm trong 0,34 s, nhỏ và mờ dần (domBay của web). */
     /** Màn dạy: chạm dồn khi chưa tới lượt chạm thì đồng hồ cát hiện giữa màn, lật qua lật lại rồi mờ đi trong 1,3 s (#dongho của web). */
@@ -451,22 +515,36 @@ final class GameController: UIViewController, AppHost, GameHost {
         let cu = progress.stars(i)
         let r = progress.thuongMan(i, stars)
         progress.xoaPhu(i)
-        let thap = WinInfo(i: i, stars: stars, moi: cu == 0, hoa: stars >= 3 && cu < 3, reward: r)
+        let thap = WinInfo(i: i, stars: stars, moi: cu == 0, hoa: stars >= 3 && cu < 3, reward: r, old: cu)
+        if r.n > 0 { Do.su("earn_virtual_currency", ["virtual_currency_name": "dew", "value": r.n, "source": cu == 0 ? "level_win" : "stars_upgrade", "level": i + 1, "balance_after": progress.suong - r.vung]) }
+        if r.vung > 0 { Do.su("earn_virtual_currency", ["virtual_currency_name": "dew", "value": r.vung, "source": "zone_bonus", "level": i + 1, "balance_after": progress.suong]) }
+        if i == 4 && cu == 0 && Do.lanDau("tutorial_complete") { Do.su("tutorial_complete", ["duration_sec": Int(Date().timeIntervalSince1970 - Do.tMo())]); Do.nguoi("tutorial_done", "1") }
+        Do.nguoi("max_level", String(maxLevel()))
         hud()
         // thắng màn cuối: thẻ "Sắp ra mắt" thay cho thẻ thắng
         if i >= levels.count - 1 {
-            showCard(Cards.sapRaMat(app: self, n: levels.count, coQuyen: tbQuyen, veVuon: { [weak self] in self?.openGarden(thap: thap) }))
+            #if DEBUG
+            if DoDai.bat { after(7) { [weak self] in self?.daiSang(i) } }
+            #endif
+            showCard(Cards.sapRaMat(app: self, n: levels.count, coQuyen: tbQuyen, veVuon: { [weak self] in Do.su("coming_soon_action", ["action": "garden"]); self?.vuonNguon = "win_card"; self?.openGarden(thap: thap) }))
+            Do.man("coming_soon"); Do.su("coming_soon_shown", ["level": levels.count, "notif_on": tbQuyen])
             sfx.play("chuong")
             return
         }
         let cv = chuaVuon()
         // 5 màn dạy luật: xong màn 5 lần đầu thì nút chính đưa ra khu vườn
-        let tiep: () -> Void = i == 4 && cv ? { [weak self] in self?.openGarden(thap: thap) } : { [weak self] in self?.playLevel(i + 1) }
+        let bam: (String) -> Void = { a in Do.su("win_card_action", ["level": i + 1, "action": a, "stars": stars]) }
+        let tiep: () -> Void = i == 4 && cv ? { [weak self] in bam("garden"); self?.vuonNguon = "first_time"; self?.openGarden(thap: thap) }
+                                            : { [weak self] in bam("next_level"); self?.game.nguon = "next_button"; self?.playLevel(i + 1) }
         showCard(Cards.thang(app: self, li: i, stars: stars, reward: r,
-                             choiLai: { [weak self] in self?.playLevel(i) },
-                             veNha: { [weak self] in self?.openGarden(thap: thap) },
+                             choiLai: { [weak self] in bam("replay"); self?.game.nguon = "win_replay"; self?.playLevel(i) },
+                             veNha: { [weak self] in bam("garden"); self?.vuonNguon = "win_card"; self?.openGarden(thap: thap) },
                              tiep: tiep, moi: thap.moi))
+        Do.man("win_card")
         datCanhThang(stars)
+        #if DEBUG
+        if DoDai.bat { after(7) { [weak self] in if self?.game.li == i { self?.daiSang(i) } } }
+        #endif
     }
 
     /** Cảnh rạng đông của bản web phía sau thẻ thắng: trời theo thế giới, quạt tia, đàn đom đóm bay vòng quanh nhà. */
@@ -492,21 +570,37 @@ final class GameController: UIViewController, AppHost, GameHost {
     func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool) {
         let i = game.li
         // thẻ tự trừ hạt sương, trả gợi ý và đóng thẻ; ở đây chỉ vào lại màn
+        let gan = thieu > 0
         showCard(Cards.hetDom(app: self, mau: mau, thieu: thieu, tang: tang,
-            choiLai: { [weak self] in self?.playLevel(i) },
-            muaDom: { [weak self] in self?.game.choiLaiThem(Progress.THEM); self?.hud() }))
+            choiLai: { [weak self] in
+                guard let s = self else { return }
+                Do.su("lose_card_action", ["level": i + 1, "action": "retry", "dew_balance": s.progress.suong, "near_miss": gan])
+                s.game.nguon = "lose_retry"; s.playLevel(i) },
+            muaDom: { [weak self] in
+                guard let s = self else { return }
+                Do.su("lose_card_action", ["level": i + 1, "action": "buy_retry", "dew_balance": s.progress.suong + Progress.GIA_DOM, "near_miss": gan])
+                Do.su("spend_virtual_currency", ["virtual_currency_name": "dew", "value": Progress.GIA_DOM, "item_name": "sparks_3", "level": i + 1, "balance_after": s.progress.suong])
+                s.game.nguon = "buy_retry"; s.game.choiLaiThem(Progress.THEM); s.hud() }))
+        Do.man("lose_card")
+        #if DEBUG
+        if DoDai.bat { after(3) { [weak self] in if self?.game.li == i { self?.playLevel(i) } } }
+        #endif
     }
 
     /** Hết gợi ý mà còn đường và đủ hạt sương: mời đổi 30 hạt lấy 1 gợi ý (thẻ tự trừ sương và cộng gợi ý). */
     func doiGoiY() {
-        showCard(Cards.doiGoiY(app: self, doi: { [weak self] in self?.hud(); self?.game.hint() }))
+        showCard(Cards.doiGoiY(app: self, doi: { [weak self] in
+            guard let s = self else { return }
+            Do.su("hint_trade", ["level": s.game.li + 1, "choice": "trade"])
+            Do.su("spend_virtual_currency", ["virtual_currency_name": "dew", "value": Progress.GIA_GY, "item_name": "hint", "level": s.game.li + 1, "balance_after": s.progress.suong])
+            s.hud(); s.game.hint() }))
     }
 
     // ---------- nút ← và hỏi lại ----------
     /** Nút ←: đã biết khu vườn thì về vườn, chưa thì về màn trước. */
     private func veLui() {
         if !chuaVuon() { hoiLai(false) { [weak self] in self?.openGarden(thap: nil) } }
-        else if game.li > 0 { let i = game.li; hoiLai(false, nut: Chu.T("a_mantruoc")) { [weak self] in self?.playLevel(i - 1) } }
+        else if game.li > 0 { let i = game.li; hoiLai(false, nut: Chu.T("a_mantruoc")) { [weak self] in self?.game.nguon = "prev_level"; self?.playLevel(i - 1) } }
     }
 
     /** Đang chơi dở (đã chạm) thì hỏi lại trước khi bỏ ván. */

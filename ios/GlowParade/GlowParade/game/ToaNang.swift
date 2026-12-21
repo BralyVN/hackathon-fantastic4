@@ -1,6 +1,6 @@
 // Lớp phủ ấm lúc chuyển từ bàn chơi sang thẻ thắng (drawBloom64 + bloomExit64 của bản web).
 // Ánh sáng từ cửa nhà loang kín màn hình trong 0,28 giây (tâm trượt dần từ cửa ra giữa màn), thẻ thắng hiện ra dưới lớp sáng,
-// rồi lớp sáng mở dần từ giữa ra trong 0,57 giây. 36 hạt sáng xoáy ra ngoài suốt quãng đó. Màu trời theo thế giới.
+// rồi lớp sáng mở dần từ giữa ra trong 0,52 giây. 36 hạt sáng xoáy ra ngoài suốt quãng đó. Màu trời theo thế giới.
 // Dựng bằng lớp GPU (CAGradientLayer, mặt nạ, lớp hạt) thay vì vẽ lại cả màn hình mỗi khung: XS vẽ CG mất ~50 ms một khung.
 import UIKit
 
@@ -10,7 +10,7 @@ final class ToaNang: UIView {
     private var hat: [(quang: CALayer, nhan: CALayer, glint: Bool)] = []
     private var link: CADisplayLink?
     private var t0: CFTimeInterval = 0
-    private static let VAO: CGFloat = 0.28, RA: CGFloat = 0.57
+    private static let VAO: CGFloat = 0.28, RA: CGFloat = 0.52   // bản 21/12: WIN_LIGHT_OUT 520 ms
     /** Gradient của web phủ hết khung theo màu cuối; ở đây kéo bán kính ra 1,3 lần cho chắc phủ tới góc màn hình. */
     private static let KEO: CGFloat = 1.3
 

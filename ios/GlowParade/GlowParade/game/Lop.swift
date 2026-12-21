@@ -96,7 +96,22 @@ final class Lop {
         return b
     }
     /** 10 thế giới × 3 bộ, như BOM của web. */
-    static let BOM: [[Bo]] = (Res.json("bom.json") as? [[[String: Any]]] ?? []).map { $0.map(docBo) }
+    static let BOM: [[Bo]] = {
+        var b = (Res.json("bom.json") as? [[[String: Any]]] ?? []).map { $0.map(docBo) }
+        // bản 21/12 (BOM[3][0], màn 31–40 "Tinh thể tuyết"): hiệu ứng to và sáng hơn, đèn sáng thì trang trí đèn không tắt nữa (bỏ denTat)
+        if b.count > 3, !b[3].isEmpty {
+            var t = b[3][0]
+            t.v.r = [(5, 10, 0.75, 1), (1, 7, 0.6, 3)]
+            t.denH = [38, 1, 0.4, 0.7, 0, 1]
+            t.denP = PhunE(k: 5, n0: 2.6, mo: "tan", v: 1, s: 0.6, l: 1, m: 4)
+            t.cham.h = [hinhE([38, 2.1, 1.3]), hinhE([30, 1.9, 0.6, 1])]
+            t.cham.p = [phunE([5, 20, "no", 3, 1.15, 1, 1]), phunE([15, 8, "no", 3.4, 0.9, 0.9, 0]), phunE([1, 12, "no", 3, 0.9, 1, 3])]
+            t.nen = [NenE(k: 5, hz: 4, mo: "roi", s: 0.8, a: 0.8, m: 3)]
+            t.denTat = 0
+            b[3][0] = t
+        }
+        return b
+    }()
 
     // ---------- kiểu hạt (Z của web): s cỡ, l đời, g trọng lực, dr cản, tu lượn, vq xoay, vl lật, no nở, a đậm, h tỉ lệ cao, hg hướng theo vận tốc ----------
     private struct Zt { var s: (Float, Float); var l: (Float, Float); var g: Float; var dr: Float; var tu: Float = 0; var vq: Float = 0; var vl: Float = 0; var no: Float = 0; var a: Float = 1; var h: Float = 1; var hg = 0; var lac: Float = 0 }
@@ -142,6 +157,8 @@ final class Lop {
     private(set) var T: Bo
     /** Màn đang chơi (0..99), để chọn bộ và các ngoại lệ theo màn của bản Android. */
     private(set) var li = 0
+    /** Số hàng của mê cung đang chơi; 0 ở khu vườn (để các luật chỉ của bàn chơi không đụng khu vườn). */
+    private var caoMan: Float = 0
     /** doiBo của bản Android (BOMAN của web): mỗi 10 màn một bộ, lấy bộ đầu tiên của nhóm. */
     func doiBo(_ i: Int) {
         li = i
@@ -153,8 +170,6 @@ final class Lop {
             for k in tichRoi.indices { tichRoi[k] = 0 }
         }
     }
-    /** Màn 41–50: bộ Tiệc kẹo nhẹ hơn lúc thắng (keo41 của bản Android, anh Thực 19/12). */
-    private var keo41: Bool { (40...49).contains(li) }
 
     // ---------- hạt, hình lớn, ảnh vẽ ngay trong khung ----------
     private struct P {
@@ -216,7 +231,7 @@ final class Lop {
     @discardableResult
     private func them(_ x: Float, _ y: Float, _ k: Int, _ c: V3, vx: Float = 0, vy: Float = 0, s sM: Float = 1, l lM: Float = 1, g gM: Float = 1, dr drM: Float = 1, a aM: Float = 1) -> Int? {
         if H.count > cap || k < 0 || k >= Lop.Z.count { return nil }
-        let z = Lop.Z[k], l = R(z.l.0, z.l.1) * lM, s = R(z.s.0, z.s.1) * sM
+        let z = Lop.Z[k], l = R(z.l.0, z.l.1) * lM, s = R(z.s.0, z.s.1) * sM * (k == 8 && caoMan > 0 && li >= 19 ? 0.8 : 1)   // boardBubbleScale
         H.append(P(x: x, y: y, k: k, c: c, vx: vx, vy: vy, s: s, m: l, l: l, g: z.g * gM, dr: z.dr * drM, tu: z.tu,
                    r: z.hg > 0 ? 0 : z.lac > 0 ? R(-0.3, 0.3) : R(0, PI2), vr: z.vq > 0 ? R(-z.vq, z.vq) : 0,
                    f: R(0, PI2), vf: z.vl > 0 ? R(0.6, 1) * z.vl : 0, sd: rnd, no: z.no, a: z.a * aM, h: z.h, hg: z.hg, lac: z.lac))
@@ -247,6 +262,7 @@ final class Lop {
 
     /** Hình lớn: vòng, tia, xoáy, loé… (kiểu 30–55). */
     private func hinh(_ x: Float, _ y: Float, _ c: Int, _ e: HinhE, ph: Float = 1) {
+        if e.k == 35 && caoMan > 0 && e.r >= 0.65 * caoMan { return }   // bản 21/12: bỏ tia sáng xoay cỡ lớn trên bàn chơi
         let ph = ph * soft.squareRoot()
         let col = e.m == 0 ? goc(c) : mau(e.m, c)
         V.append(Hinh(x: x, y: y + e.dy, k: e.k, w: e.r * ph, h: e.r * ph * e.asp, d: e.d, t: -e.dl, c: col, a: e.a, s: rnd * 7))
@@ -270,14 +286,13 @@ final class Lop {
     // ---------- sự kiện trong màn chơi (ghi đè fx… của web) ----------
     /** Vào màn (vaoMan của bản Android): đổi bộ theo màn; F41 (6.1.3) bỏ vòng sóng lan từ nhà, chỉ còn từng đèn bung hạt theo khoảng cách tới nhà. */
     func vaoMan(li: Int, nha: CGPoint, den: [(CGPoint, Int)], cao: Int) {
-        doiBo(li); daThangL = false
+        doiBo(li); daThangL = false; caoMan = Float(cao)
         let hx = Float(nha.x), hy = Float(nha.y)
         for (p, c) in den {
             let x = Float(p.x), y = Float(p.y)
             hen(0.25 + hypot(x - hx, y - hy) * 0.075) { [weak self] in
                 guard let s = self else { return }
-                s.phun(x, y, c, s.T.duong, 7, "no", 1.3, 0.8, 0.9, 0)
-                s.hinh(x, y, c, [30, 0.95, 0.55, 0, 0, 0, 1, 0.65])
+                s.phun(x, y, c, s.T.duong, 7, "no", 1.3, 0.8, 0.9, 0)   // bản 21/12: bỏ quầng kind 30 quanh từng đèn
             }
         }
     }
@@ -287,8 +302,8 @@ final class Lop {
         if on {
             if j < tDen.count { tDen[j] = 0 }
             let q = H.count, v = V.count, k = T.diu
-            // anh Khải 19/12 (bản Android): Màn 11–20 bật đèn bung sáng như Màn 6–10 (bộ "Bụi đom đóm"), phần khác của "Mùa gặt" giữ nguyên
-            let ch = (10...19).contains(li) ? (Lop.BOM.first?.first?.cham ?? T.cham) : T.cham
+            // noDen bản 21/12: màn 11–20 dùng lại bung sáng của chính bộ mình (thôi mượn bộ "Bụi đom đóm")
+            let ch = T.cham
             no(x, y, c, ch, ph: DI.co)
             for i in v..<V.count { V[i].a *= DI.hinh * k }
             for i in q..<H.count { H[i].a *= DI.hat * (k < 1 ? 0.85 : 1) }
@@ -308,20 +323,8 @@ final class Lop {
         o.p = Array(T.cham.p.prefix(2))
         no(Float(p.x), Float(p.y), c, o, ph: 0.62, he: 0.5)
     }
-    /** Hoa tách một đàn thành hai màu. */
-    func tach(_ p: CGPoint, _ qa: Int, _ qb: Int) {
-        let x = Float(p.x), y = Float(p.y)
-        hinh(x, y, 7, [45, 3.2, 0.45, 3])
-        for (c, s) in [(qa, Float(-1)), (qb, Float(1))] {
-            var o = NoE(); o.h = Array(T.pha.h.prefix(2))
-            no(x + s * 0.45, y, c, o, ph: 0.62)
-            for e in T.pha.p.prefix(2) {
-                let n = H.count
-                phun(x, y, c, PhunE(k: e.k, n0: e.n0 * 0.6, mo: "no", v: e.v, s: e.s, l: e.l, m: 0))
-                for q in n..<H.count { H[q].vx += s * 2.4 }
-            }
-        }
-    }
+    /** Hoa tách một đàn thành hai màu. Bản 21/12 bỏ hết phần lớp hạt (vòng, loé, nổ, phun ngang): cảnh tách vẽ trên bàn chơi (startSplit8). */
+    func tach(_ p: CGPoint, _ qa: Int, _ qb: Int) {}
     /** Lùi lại: mỗi đàn còn trên bàn có xoáy nhỏ và hạt bị hút vào. */
     func lui(_ dan: [(CGPoint, Int)]) {
         for (p, c) in dan {
@@ -351,183 +354,29 @@ final class Lop {
     /** Thắng màn theo bộ (thang của bản Android): domsang, phaohoa, mua, cot, xoan, dentroi, no, song, xu. den: thân đèn và màu. */
     private var daThangL = false
     private func ph(_ k: Int, _ n: Float, _ mo: String, _ v: Float, _ s: Float, _ l: Float, _ m: Int) -> PhunE { PhunE(k: k, n0: n, mo: mo, v: v, s: s, l: l, m: m) }
+    /** thangVe bản 21/12: bỏ hết các màn thắng lớn theo bộ (pháo hoa, xoắn, cột, mưa, chớp trắng…), mọi bộ dùng chung một kiểu nhẹ:
+        vài hạt ở hai lề ngoài, chừa đường bay giữa sân và quanh nhà. */
     func thang(nha: CGPoint, rong: Int, cao: Int, den: [(CGPoint, Int)] = []) {
         if daThangL { return }
         daThangL = true
-        let t = T
-        var a = t.thang.dropFirst().map { ($0 as? NSNumber)?.intValue ?? 0 }
-        if a.isEmpty { a = [0] }
+        if UIAccessibility.isReduceMotionEnabled { return }
+        let t = T, kieu = t.thang.first as? String ?? "domsang", so1 = t.thang.count > 1 ? (t.thang[1] as? NSNumber)?.intValue ?? 0 : 0
+        let snow = kieu == "mua" && so1 == 5
+        let count = snow ? 30 : 14, interval: Float = snow ? 0.0261 : 0.043
+        let motif: Int = ["domsang": 1, "phaohoa": 7, "xoan": 0, "song": so1 == 11 ? 8 : 27][kieu] ?? so1
         let hx = Float(nha.x), hy = Float(nha.y), W = Float(rong), Hh = Float(cao)
-        switch t.thang.first as? String ?? "domsang" {
-        case "phaohoa":
-            for i in 0..<11 {
-                hen(0.1 + Float(i) * 0.27 + R(0, 0.1)) { [weak self] in
-                    guard let s = self else { return }
-                    let x = s.R(0.6, W - 0.6), y = s.R(0.4, Hh * 0.62), c = s.ri6(), x0 = x + s.R(-1, 1), d: Float = 0.38
-                    for q in 0..<9 {
-                        s.hen(Float(q) * d / 9) { [weak s] in
-                            guard let s = s else { return }
-                            let u = Float(q) / 9, e = 1 - (1 - u) * (1 - u)
-                            s.them(x0 + (x - x0) * u, Hh * 0.95 + (y - Hh * 0.95) * e, 0, V3(1, 0.85, 0.55), vy: 0.4, s: 0.9, l: 0.5)
-                        }
-                    }
-                    s.hen(d) { [weak s] in
-                        guard let s = s else { return }
-                        let k = a[i % a.count]
-                        s.hinh(x, y, c, [41, 2.6, 0.35, 0, 0, 0, 1])
-                        s.hinh(x, y, c, [i % 3 == 0 ? 35 : 30, 2.3, 0.95, 0, 0, 0, 1, 0.8])
-                        s.phun(x, y, c, s.ph(2, 26, "vong", 4.6, 1.15, 1.2, 0))
-                        s.phun(x, y, c, s.ph(k, 24, "no", 3.7, 1, 1.15, i % 2 == 1 ? 0 : 4))
-                        s.phun(x, y, c, s.ph(1, 12, "no", 2.4, 1, 1.5, 3))
-                        s.chop(0.10, c)
-                    }
-                }
-            }
-        case "mua":
-            for i in 0..<30 {
-                hen(Float(i) * 0.12) { [weak self] in
-                    guard let s = self else { return }
-                    for _ in 0..<6 {
-                        let k = a[s.ri(a.count)]
-                        s.them(s.R(-0.5, W + 0.5), s.R(-1.4, -0.4), k, s.mau(t.mm, s.ri6()), vx: s.R(-0.8, 0.8), vy: s.R(1.4, 3), s: 1.25, l: 1.7, g: Lop.Z[k].g < 0 ? -1.2 : 1, dr: 0.6)
-                    }
-                }
-            }
-            for i in 0..<5 {
-                hen(0.1 + Float(i) * 0.4) { [weak self] in
-                    guard let s = self else { return }
-                    let x: Float = i % 2 == 1 ? 0.2 : W - 0.2
-                    s.phun(x, Hh * 0.8, i, s.ph(a[0], 26, "phun", 5.4, 1.15, 1.3, 5))
-                    s.phun(x, Hh * 0.8, i, s.ph(2, 12, "phun", 5.5, 1, 1, 0))
-                }
-            }
-        case "cot":
-            // anh Khải 19/12 (bản Android): Màn 11–20 bỏ loang sáng lúc thắng (chùm tia trắng phủ cả màn và 9 vòng sáng loang từ nhà) vì nhìn như lag
-            let loang = !(10...19).contains(li)
-            hinh(hx, hy - 1.2, 6, [36, 2.1, 3.2, 1, 0, 1.9, 3.2, 1])
-            if loang { hinh(hx, hy, 6, [35, Hh * 0.85, 3.4, 1, 0, 0, 1, 0.9]) }
-            for i in 0..<9 {
-                hen(0.2 + Float(i) * 0.3) { [weak self] in
-                    guard let s = self else { return }
-                    if loang { s.hinh(hx, hy + 0.3, i % 6, [Float(t.vk), 3 + Float(i) * 0.8, 1.3, i % 2 == 1 ? 2 : 0]) }
-                    s.phun(hx, hy, i % 6, s.ph(a[i % a.count], 22, "phun", 5.2, 1.2, 1.5, 5))
-                }
-            }
-            for (j, d) in den.enumerated() {
-                let x = Float(d.0.x), y = Float(d.0.y)
-                hen(0.5 + Float(j) * 0.13) { [weak self] in
-                    guard let s = self else { return }
-                    s.hinh(x, y, d.1, [36, 0.75, 1.8, 0, 0, -0.9, 2.4, 0.9])
-                    s.phun(x, y, d.1, s.ph(a[0], 8, "len", 2.6, 1, 1.2, 0))
-                }
-            }
-        case "xoan":
-            let x = W / 2, y = Hh * 0.45
-            hinh(x, y, 6, [37, W * 0.72, 3.6, 1, 0, 0, 1, 0.5]); hinh(x, y, 6, [37, W * 0.5, 3.2, 2, 0.3, 0, 1, 0.42])
-            for i in 0..<24 {
-                hen(Float(i) * 0.1) { [weak self] in
-                    guard let s = self else { return }
-                    for q in 0..<3 {
-                        let b = Float(i) * 0.62 + Float(q) * 2.094, r = 0.5 + Float(i) * 0.17
-                        s.them(x + cos(b) * r, y + sin(b) * r, a[(i + q) % a.count], s.mau(5, 0), vx: -sin(b) * 3.4, vy: cos(b) * 3.1, s: 1.2, l: 1.5, g: 0.1, dr: 0.6)
-                        s.them(x + cos(b) * r, y + sin(b) * r, 1, s.TR)
-                    }
-                }
-            }
-            hen(2.1) { [weak self] in
+        for i in 0..<count {
+            hen(Float(i) * interval) { [weak self] in
                 guard let s = self else { return }
-                s.hinh(x, y, 6, [41, W * 0.7, 0.6, 3, 0, 0, 1]); s.hinh(x, y, 6, [30, W * 0.9, 1.2, 1, 0, 0, 1])
-                s.phun(x, y, 3, s.ph(a[0], 60, "no", 6, 1.2, 1.5, 5)); s.chop(0.3, 7)
-            }
-        case "dentroi":
-            for i in 0..<34 {
-                hen(Float(i) * 0.085) { [weak self] in
-                    guard let s = self else { return }
-                    let k = i % 3 != 0 ? a[0] : a[a.count - 1]
-                    s.them(s.R(0, W), Hh * s.R(0.55, 1.02), k, s.mau(t.mm, 0), vx: s.R(-0.25, 0.25), vy: -s.R(1.2, 2.6), s: s.R(0.9, 1.6), l: 1.2, g: 1, dr: 0.15)
-                }
-            }
-            for (j, d) in den.enumerated() {
-                let x = Float(d.0.x), y = Float(d.0.y)
-                hen(0.2 + Float(j) * 0.1) { [weak self] in
-                    guard let s = self else { return }
-                    s.phun(x, y, d.1, s.ph(0, 10, "len", 2.2, 1, 1.3, 0)); s.hinh(x, y, d.1, [30, 1.4, 0.9])
-                }
-            }
-            hinh(W / 2, Hh * 0.2, 6, [46, W * 0.75, 4, 1, 0, 0, 0.5, a[0] == 0 ? 0.7 : 0.3])
-        case "no":
-            // F45 (6.1.3): hoa nở nhẹ đi — bỏ quầng sen, vòng trắng, sóng; ít hạt, màu chủ đạo
-            let x = W / 2, y = Hh * 0.46, k = t.hl > 0 ? t.hl : 34
-            phun(x, y, 6, ph(a[0], 24, "hut", 5, 1.1, 1.6, 4))
-            hen(0.55) { [weak self] in guard let s = self else { return }; s.chop(0.12, 7); s.phun(x, y, 6, s.ph(a[0], 32, "no", 5.2, 1.1, 1.4, 4)) }
-            for i in 0..<4 {
-                hen(0.95 + Float(i) * 0.4) { [weak self] in
-                    guard let s = self else { return }
-                    let u = s.R(0.6, W - 0.6), v = s.R(0.3, Hh * 0.75)
-                    s.hinh(u, v, 6, [Float(k), s.R(1, 1.4), 1.6, 5, 0, 0, 1, 0.6]); s.phun(u, v, 6, s.ph(a[i % a.count], 8, "no", 2.4, 1, 1.2, 4))
-                }
-            }
-        case "song":
-            for i in 0..<5 {
-                hen(Float(i) * 0.42) { [weak self] in
-                    guard let s = self else { return }
-                    let od = i % 2 == 1
-                    s.hinh(hx, hy, i, [Float(od ? (t.hl > 0 ? t.hl : 30) : 30), Hh * 1.15, 1.9, Float(od ? 1 : t.sm), 0, 0, 1, od && t.hl > 0 && t.hl != 30 ? 0.34 : 0.5])
-                }
-            }
-            for i in 0..<46 {
-                let u = R(-0.2, W + 0.2), v = R(-0.3, Hh)
-                hen(0.15 + hypot(u - hx, v - hy) * 0.12 + R(0, 0.12) + Float(i % 2) * 0.8) { [weak self] in
-                    guard let s = self else { return }
-                    s.phun(u, v, s.ri6(), s.ph(a[i % a.count], 5, "len", 2, 1.1, 1.3, i % 3 != 0 ? 0 : 4))
-                    if i % 3 == 0 { s.hinh(u, v, i % 6, [30, 0.9, 0.6]) }
-                }
-            }
-        case "xu":
-            // MAN41_50 (anh Thực 19/12, bản Android): Tiệc kẹo nhẹ hơn ở Màn 41–50
-            let x = hx, y = hy + 0.4, k5 = keo41
-            if !k5 {
-                for i in 0..<18 {
-                    hen(Float(i) * 0.13) { [weak self] in
-                        guard let s = self else { return }
-                        s.phun(x, y, 3, s.ph(a[0], 9, "phun", 4.9, 1.25, 1.5, t.mx ?? 6))
-                        if i % 3 == 0 { s.phun(x, y, 3, s.ph(a[i % a.count], 9, "phun", 4.6, 1.1, 1.4, 5)) }
-                    }
-                }
-                hinh(x, y, 3, [35, Hh * 0.75, 3.4, t.mx != nil ? 1 : 6, 0, 0, 1, t.mx != nil ? 0.5 : 0.9])
-            }
-            if t.mx != nil {
-                if !k5 { hinh(W / 2, Hh * 0.45, 3, [Float(t.hl > 0 ? t.hl : 30), W * 0.34, 2.2, 1, 0.3, 0, 1, 0.5]) }
-                for i in 0..<(k5 ? 6 : 14) {
-                    hen(0.2 + Float(i) * (k5 ? 0.3 : 0.16)) { [weak self] in
-                        guard let s = self else { return }
-                        let u: Float = i % 2 == 1 ? W * 0.12 : W * 0.88
-                        s.phun(u, Hh * 0.95, 3, s.ph(a[i % 2 % a.count], k5 ? 5 : 10, "phun", 7.4, 1.35, 1.8, 5))
-                    }
-                }
-            }
-            for i in 0..<(k5 ? 5 : 14) {
-                hen(0.9 + Float(i) * (k5 ? 0.3 : 0.12)) { [weak self] in
-                    guard let s = self else { return }
-                    s.phun(s.R(0.3, W - 0.3), s.R(0.5, Hh * 0.9), 3, s.ph(1, 4, "no", 0.8, 1.3, 1.2, 6))
-                }
-            }
-        default:   // domsang: bụi vàng bay lên theo sóng sáng lan từ cửa
-            hinh(hx, hy, 6, [35, 2.3, 0.96, 6, 0, 0, 1, 0.64])
-            let n = Int(44 * soft)
-            for _ in 0..<n {
-                let x = R(0.12, W - 0.12), y = R(0.25, Hh - 0.12)
-                hen(0.07 + hypot(x - hx, y - hy) * 0.105 + R(0, 0.24)) { [weak self] in
-                    guard let s = self else { return }
-                    for j in 0..<4 {
-                        if let i = s.them(x + s.R(-0.21, 0.21), y, j == 0 ? 1 : 0, j == 1 ? s.TR : s.T.p1, vx: s.R(-0.28, 0.28), vy: -s.R(0.6, 1.75), s: s.R(0.48, 0.94), l: 1.6, g: -0.38, dr: 0.42, a: 0.8) {
-                            s.H[i].hien = 0.19
-                        }
-                    }
-                }
+                let falling = snow || kieu == "mua"
+                let edge = s.R(0.04, 0.23), x = W * (i % 2 == 1 ? edge : 1 - edge)
+                let y = Hh * (falling ? s.R(0.03, 0.54) : s.R(0.32, 0.93))
+                if hypot(x - hx, y - hy) < 1.45 { return }
+                let accent = snow || i % 3 == 0
+                if let j = s.them(x, y, accent ? motif : 0, accent ? t.p1 : V3(1, 0.84, 0.48), vx: s.R(-0.2, 0.2), vy: falling ? s.R(0.52, 1.2) : -s.R(0.65, 1.5),
+                                  s: snow ? 0.56 : accent ? 0.78 : 0.53, l: 0.54, g: 0.10, dr: 0.34, a: snow ? 0.48 : 0.65) { s.H[j].hien = 0.12 }
             }
         }
-        if !keo41 { chop(0.16, 6) }   // MAN41_50: bỏ cú chớp màn màu hồng
     }
     private func ri6() -> Int { Int(rnd * 6) % 6 }
     private func ri(_ n: Int) -> Int { Int(rnd * Float(n)) % max(1, n) }
@@ -557,14 +406,16 @@ final class Lop {
             let dx = q0.map { x - $0.x } ?? 0, dy = q0.map { y - $0.y } ?? 0, l = q0 == nil ? 9 : hypot(dx, dy)
             if l > 1.4 { t.p.removeAll() }
             if l > 0.045 && (d.chay || l > 0.12) { t.L += min(l, 1); t.p.insert((x, y + 0.06, time, t.L), at: 0) }
-            let len = v.l * (daThangL ? 1.25 : 1)
+            let len = daThangL ? 0.28 : v.l   // bản 21/12: lúc thắng đuôi ngắn cố định .28 s
             while let z = t.p.last, time - z.t > len { t.p.removeLast() }
             if t.p.count > 2 {
                 let L0 = t.p[0].L
-                dai(t.p.map { ($0.x, $0.y, (time - $0.t) / len, -$0.L, 1, max(0, min(1, (L0 - $0.L - 0.1) / 0.45))) }, w: v.w * 1.22, m: v.m, c: MAU0[max(0, min(5, d.q))], a: 1.3)
+                let pts = t.p.map { ($0.x, $0.y, (time - $0.t) / len, -$0.L, Float(1), max(0, min(1, (L0 - $0.L - 0.1) / 0.45))) }
+                if daThangL { dai(pts, w: 0.19, m: 6, c: MAU0[max(0, min(5, d.q))], a: 0.83, thon: 0.82) }   // dai(P,.19,6,c,.83,.82)
+                else { dai(pts, w: v.w * 1.22, m: v.m, c: MAU0[max(0, min(5, d.q))], a: 1.3) }
             }
             // hạt rơi dọc đường bay
-            for (i, r) in v.r.enumerated() where d.chay {
+            for (i, r) in v.r.enumerated() where d.chay && !daThangL {   // lúc thắng tắt hạt rơi dọc đuôi
                 let id = d.k * 8 + i
                 if id >= tichRoi.count { continue }
                 tichRoi[id] += dt * r.hz * (daThangL ? 0.5 : 1) * soft
@@ -634,9 +485,9 @@ final class Lop {
                 }
             }
         }
-        // vầng sáng trên trời của bộ (troi); anh Khải 19/12 (bản Android): Màn 21–29 và 90–99 bỏ vì đang vẽ lỗi, Màn 30 và 100 giữ
-        if !(20...28).contains(li) && !(89...98).contains(li) {
-            for (i, e) in T.troi.enumerated() {
+        // vầng sáng trên trời của bộ (troi); bản 21/12: vẽ cho mọi màn nhưng bỏ tia sáng xoay (kind 35)
+        do {
+            for (i, e) in T.troi.enumerated() where Int(e[0]) != 35 {
                 let m = Int(e[6])
                 ngay(Int(e[0]), W * e[1], Hh * e[2], W * e[3], Hh * e[4], e[7], m == 1 ? T.p1 : m == 2 ? T.p2 : MAU0[i % 6], e[5], 0, 0, Float(i) * 3.1)
             }
@@ -895,7 +746,7 @@ final class LopView: UIView {
 extension Lop {
     /** Mở vườn hoặc đổi khu p: xoá hạt, đổi sang bộ của khu (BOMAN(p·20)), độ dịu 1 như web ở vườn. */
     func datKhuVuon(_ p: Int, vm: Int) {
-        xoa()
+        xoa(); caoMan = 0
         doiBo(p * vm)
         soft = 1
     }
@@ -930,13 +781,14 @@ extension Lop {
     /** caVuonVe: cả khu vườn sáng trọn — mưa hạt của bộ thắng từ mép trên (hoặc bay lên từ mép dưới). */
     func caVuonVe(y0: CGFloat, y1: CGFloat) {
         let a = thangA(), v0 = Float(y0), v1 = Float(y1)
-        for i in 0..<34 {
+        // bản 21/12 (§7.5): nhẹ hơn — 16 đợt × 2 hạt, cỡ .94, đời 1,5 s
+        for i in 0..<16 {
             hen(Float(i) * 0.11) { [weak self] in
                 guard let s = self else { return }
-                for _ in 0..<5 {
+                for _ in 0..<2 {
                     let k = a[Int(s.rnd * Float(a.count)) % a.count], len = Lop.Z[k].g < 0
                     s.them(s.R(0, 10), len ? v1 + s.R(0, 0.6) : v0 - s.R(0, 0.6), k, s.mau(s.T.mm, 0),
-                           vx: s.R(-0.6, 0.6), vy: len ? -s.R(1.6, 3) : s.R(1.4, 2.8), s: 1.35, l: 2, g: 0.6, dr: 0.5)
+                           vx: s.R(-0.6, 0.6), vy: len ? -s.R(1.6, 3) : s.R(1.4, 2.8), s: 0.94, l: 1.5, g: 0.6, dr: 0.5)
                 }
             }
         }
@@ -985,7 +837,7 @@ extension Lop {
                 while tNen[20] > 1 { tNen[20] -= 1; phun(nx, ny - 1.1, 6, PhunE(k: T.nha.p.first?.k ?? 0, n0: 1, mo: "len", v: 1.5, s: 0.85, l: 1.1, m: 1)) }
             }
         }
-        for (i, e) in T.troi.enumerated() {
+        for (i, e) in T.troi.enumerated() where Int(e[0]) != 35 {   // bản 21/12: bỏ tia sáng xoay
             let m = Int(e[6])
             ngay(Int(e[0]), 10 * e[1], v0 + h * e[2], 10 * e[3], h * e[4], e[7], m == 1 ? T.p1 : m == 2 ? T.p2 : MAU0[i % 6], e[5], 0, 0, Float(i) * 3.1)
         }

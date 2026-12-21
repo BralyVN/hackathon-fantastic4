@@ -2,19 +2,24 @@
 // trên: ← · Màn N · ? · loa; hàng đom đóm của từng đàn; thanh lượt có 3 ô sao. Dưới: Lùi lại · Gợi ý · Chơi lại (phím vuông vàng, số ở góc).
 import UIKit
 
-/** Phím vuông vàng hổ phách: nền "nvang" + biểu tượng; tắt thì dùng ảnh "…0" (bản Disabled). */
+/** Phím vuông vàng hổ phách (bản 21/12 của anh Thiện): vùng chạm 48×48 (phím dưới 52), mặt phím vẽ bằng nét cỡ --face-size
+ *  (34–42, theo bề ngang / chiều cao màn), bỏ viền chồng lớp: chỉ còn mặt vàng, gờ nâu 3 điểm và bóng mờ. Tắt thì mặt xám nâu, biểu tượng mờ. */
 final class Phim: UIControl {
-    let nen = UIImageView()
+    let nen = MatPhim()
     let ico = UIImageView()
     let ic: String
     private let on: () -> Void
     let badge = Huy()
     private var bat: Bool?
+    /** Cỡ biểu tượng so với mặt phím: phím dưới .69, Gợi ý .71, loa .76 (ảnh kit có lề nên nhân thêm 1,11). */
+    var tiLe: CGFloat = 0.69
     init(_ ic: String, desc: String, on: @escaping () -> Void) {
         self.ic = ic; self.on = on
         super.init(frame: .zero)
-        nen.image = Ui.kit.img("nvang"); ico.image = Ui.kit.img(ic)
-        for v in [nen, ico] { v.contentMode = .scaleToFill; v.isUserInteractionEnabled = false; addSubview(v) }
+        ico.image = Ui.kit.img(ic)
+        if ic == "xhint" { tiLe = 0.71 } else if ic.hasPrefix("xamo") { tiLe = 0.76 }
+        nen.isUserInteractionEnabled = false; addSubview(nen)
+        ico.contentMode = .scaleAspectFit; ico.isUserInteractionEnabled = false; addSubview(ico)
         badge.isHidden = true; addSubview(badge)
         addTarget(self, action: #selector(bam), for: .touchUpInside)
         accessibilityLabel = desc; isAccessibilityElement = true; accessibilityTraits = .button
@@ -22,21 +27,40 @@ final class Phim: UIControl {
     required init?(coder: NSCoder) { fatalError() }
     @objc private func bam() { if isEnabled { on() } }
     func setIcon(_ k: String) { ico.image = Ui.kit.img(k) }
+    /** --face-size: clamp(34, min(10.6% bề ngang, 5.4% chiều cao), 42). */
+    static var matCo: CGFloat {
+        let s = UIScreen.main.bounds.size
+        return min(s.width * 0.106, s.height * 0.054).clamped(34, 42)
+    }
+    /** Khung mặt phím (giữa vùng chạm). */
+    var matKhung: CGRect {
+        let f = min(Phim.matCo, bounds.width, bounds.height)
+        return CGRect(x: (bounds.width - f) / 2, y: (bounds.height - f) / 2, width: f, height: f)
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        nen.frame = bounds; ico.frame = bounds
+        let m = matKhung, lun = isHighlighted ? CGFloat(2) : 0
+        let t = nen.transform; nen.transform = .identity; nen.frame = m.insetBy(dx: -MatPhim.LE, dy: -MatPhim.LE); nen.transform = t
+        // ảnh biểu tượng của kit có lề trong suốt: khung ảnh = mặt × 1,11 thì phần hình bằng tiLe × mặt
+        let w = m.width * 1.11 * tiLe / 0.69, h = w * 122 / 118
+        let ti = ico.transform; ico.transform = .identity
+        ico.frame = CGRect(x: m.midX - w / 2, y: m.midY - h / 2 + lun, width: w, height: h); ico.transform = ti
+        // huy hiệu số: --badge = clamp(19, mặt × .52, 22); trên -.43 × badge, phải -.47 × badge (có giọt sương thì -17 / -12)
         let s = badge.sizeThatFits(.zero)
-        badge.frame = CGRect(x: bounds.width - s.width + dp(7), y: -dp(7), width: s.width, height: s.height)
+        let bx = badge.coGiotSuong ? m.maxX + 17 - s.width : m.maxX + s.height * 0.47 - s.width
+        let by = badge.coGiotSuong ? m.minY - 12 : m.minY - s.height * 0.43
+        badge.frame = CGRect(x: bx, y: by + lun, width: s.width, height: s.height)
     }
-    override var isHighlighted: Bool { didSet { UIView.animate(withDuration: 0.08) { self.ico.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.9, y: 0.9) : .identity; self.nen.transform = self.ico.transform } } }
-    /** Bật / tắt: tắt thì nền và biểu tượng xám. */
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { nen.nhan = isHighlighted; setNeedsLayout() } } }
+    /** Bật / tắt: tắt thì mặt phím xám nâu, chỉ biểu tượng mờ đi (opacity .65 + ảnh "…0" đã giảm màu). */
     func enable(_ v: Bool) {
         isEnabled = v
         if bat == v { return }
         bat = v
-        nen.image = Ui.kit.img(v ? "nvang" : "nvang0")
+        nen.tat = !v
         ico.image = Ui.kit.img(v ? ic : ic + "0") ?? Ui.kit.img(ic)
-        ico.alpha = 1
+        ico.alpha = v ? 1 : 0.65
+        badge.tat = !v
     }
     /** Nhấp nháy mời bấm: phóng to nhẹ và quầng vàng toả ra. */
     var pulse = false {
@@ -93,38 +117,110 @@ final class Phim: UIControl {
         a.duration = 2; a.calculationMode = .linear
         layer.add(a, forKey: "lac")
     }
+    func dungLac() { layer.removeAnimation(forKey: "lac") }
 }
 
-/** Huy hiệu số ở góc phím dưới: khung hổ phách, lòng kính tối, chữ kem; hết thì lòng xanh đêm, chữ xanh xám. giot: có giọt sương trước số. */
+/** Mặt phím vàng vẽ bằng nét (.key8 của bản 21/12): mặt linear #ffd778 → #f9ac38 72% → #df751e + quầng #fff4b0 ở trên,
+ *  bo .29 × cạnh, gờ nâu #863917 lệch 3 (nhấn: 1), bóng 0 5 8 #05081c55, ánh trong mép trên. Tắt: mặt #a99e87 → #897560, gờ #49362a lệch 2. */
+final class MatPhim: UIView {
+    var tat = false { didSet { if tat != oldValue { setNeedsDisplay() } } }
+    var nhan = false { didSet { if nhan != oldValue { setNeedsDisplay() } } }
+    /** Lề quanh mặt phím trong khung vẽ (chỗ cho gờ và bóng). */
+    static let LE: CGFloat = 12
+    override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; contentMode = .redraw; clipsToBounds = false }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ rect: CGRect) {
+        // vẽ trong khung rộng hơn mặt phím để có chỗ cho gờ và bóng (layer không cắt)
+        guard let g = UIGraphicsGetCurrentContext() else { return }
+        let E = MatPhim.LE, f = bounds.width - 2 * E, r = f * 0.29, lun: CGFloat = nhan ? 2 : 0
+        let mat = CGRect(x: E, y: E + lun, width: f, height: f)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        if tat {
+            UIColor(hex: "#49362a").setFill(); UIBezierPath(roundedRect: mat.offsetBy(dx: 0, dy: nhan ? 1 : 2), cornerRadius: r).fill()
+        } else {
+            // bóng mờ 0 5px 8px #05081c55 (nhấn thì bỏ) rồi gờ đáy 0 3px 1px (nhấn: 0 1px 1px)
+            if !nhan {
+                g.saveGState(); g.setShadow(offset: CGSize(width: 0, height: 5), blur: 8, color: UIColor(hex: "#5505081c").cgColor)
+                UIColor(hex: "#863917").setFill(); UIBezierPath(roundedRect: mat.offsetBy(dx: 0, dy: 3), cornerRadius: r).fill(); g.restoreGState()
+            }
+            g.saveGState(); g.setShadow(offset: .zero, blur: 1, color: UIColor(hex: "#863917").cgColor)
+            UIColor(hex: "#863917").setFill(); UIBezierPath(roundedRect: mat.offsetBy(dx: 0, dy: nhan ? 1 : 3), cornerRadius: r).fill(); g.restoreGState()
+        }
+        g.saveGState(); UIBezierPath(roundedRect: mat, cornerRadius: r).addClip()
+        let mau = tat ? ["#a99e87", "#897560"] : ["#ffd778", "#f9ac38", "#df751e"]
+        let gr = CGGradient(colorsSpace: cs, colors: mau.map { UIColor(hex: $0).cgColor } as CFArray, locations: tat ? [0, 1] : [0, 0.72, 1])!
+        g.drawLinearGradient(gr, start: CGPoint(x: 0, y: mat.minY), end: CGPoint(x: 0, y: mat.maxY), options: [])
+        if !tat {
+            // radial-gradient(ellipse 62% 36% at 45% 5%, #fff4b0, transparent)
+            g.saveGState(); g.translateBy(x: mat.minX + f * 0.45, y: mat.minY + f * 0.05); g.scaleBy(x: f * 0.62, y: f * 0.36)
+            let q = CGGradient(colorsSpace: cs, colors: [UIColor(hex: "#fff4b0").cgColor, UIColor(hex: "#00fff4b0").cgColor] as CFArray, locations: [0, 1])!
+            g.drawRadialGradient(q, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: []); g.restoreGState()
+            // ánh trong: inset 0 3px 5px #fffde24d (nhấn: inset 0 3px 5px #24112038)
+            let a = CGGradient(colorsSpace: cs, colors: [UIColor(hex: nhan ? "#38241120" : "#4dfffde2").cgColor, UIColor(hex: nhan ? "#00241120" : "#00fffde2").cgColor] as CFArray, locations: [0, 1])!
+            g.drawLinearGradient(a, start: CGPoint(x: 0, y: mat.minY), end: CGPoint(x: 0, y: mat.minY + 6), options: [])
+        }
+        g.restoreGState()
+    }
+}
+
+/** Huy hiệu số ở góc phím dưới (.hieu8 bản 21/12): cỡ clamp(19, mặt × .52, 22), viền đồng, lòng đặc #221a33 → #3c2431, chữ kem;
+ *  hết (.toi) lòng #0e1530 chữ xanh xám; phím tắt thì xám đặc #45444a viền #aca89f chữ #f2f0eb. giot: có giọt sương trước số. */
 final class Huy: UIView {
     private let lb = UILabel()
     private let gi = UIImageView()
+    private let nenL = CAGradientLayer()
     private var coGiot = false
+    var coGiotSuong: Bool { coGiot }
+    private var sang = true
+    /** Phím đang tắt: huy hiệu xám đặc. */
+    var tat = false { didSet { if tat != oldValue { to() } } }
+    private var co: CGFloat { (Phim.matCo * 0.52).clamped(19, 22) }
     override init(frame: CGRect) {
         super.init(frame: frame)
-        lb.font = UIFont.systemFont(ofSize: dp(12.5), weight: .black); lb.textAlignment = .center
+        lb.textAlignment = .center
         gi.image = Ui.kit.img("giot"); gi.contentMode = .scaleAspectFit
+        layer.addSublayer(nenL)
         addSubview(gi); addSubview(lb)
-        layer.cornerRadius = dp(11); layer.borderWidth = dp(1.5)
+        layer.borderWidth = 1.5
         isUserInteractionEnabled = false
     }
     required init?(coder: NSCoder) { fatalError() }
     func set(_ t: String, sang: Bool, giot: Bool) {
-        lb.text = t; coGiot = giot; gi.isHidden = !giot
-        backgroundColor = sang ? UIColor(hex: "#3A2433") : UIColor(hex: "#1B2447")
-        layer.borderColor = (sang ? UIColor(hex: "#F2B04E") : UIColor(hex: "#F2B04E").withAlphaComponent(0.45)).cgColor
-        lb.textColor = sang ? UIColor(hex: "#FFF0CB") : UIColor(hex: "#7F8DB8")
+        lb.text = t; coGiot = giot; gi.isHidden = !giot; self.sang = sang
+        lb.font = UIFont.systemFont(ofSize: (Phim.matCo * 0.31).clamped(11, 12.5), weight: .black)
+        to()
         setNeedsLayout(); superview?.setNeedsLayout()
     }
+    private func to() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if tat {
+            nenL.colors = [UIColor(hex: "#45444a").cgColor, UIColor(hex: "#45444a").cgColor]
+            layer.borderColor = UIColor(hex: "#aca89f").cgColor; lb.textColor = UIColor(hex: "#f2f0eb")
+            lb.layer.shadowOpacity = 0
+        } else if sang {
+            nenL.colors = [UIColor(hex: "#221a33").cgColor, UIColor(hex: "#3c2431").cgColor]
+            layer.borderColor = UIColor(hex: "#d88a36").cgColor; lb.textColor = UIColor(hex: "#ffedc0")
+            lb.layer.shadowColor = UIColor(hex: "#863917").cgColor; lb.layer.shadowOffset = CGSize(width: 0, height: 1.2); lb.layer.shadowRadius = 0; lb.layer.shadowOpacity = 1
+        } else {
+            nenL.colors = [UIColor(hex: "#0e1530").cgColor, UIColor(hex: "#0e1530").cgColor]
+            layer.borderColor = UIColor(hex: "#96e2a84a").cgColor; lb.textColor = UIColor(hex: "#8e9ad0")
+            lb.layer.shadowOpacity = 0
+        }
+        CATransaction.commit()
+    }
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let w = (lb.text as NSString? ?? "").size(withAttributes: [.font: lb.font!]).width
-        return CGSize(width: max(dp(22), w + dp(12) + (coGiot ? dp(11) : 0)), height: dp(22))
+        let w = (lb.text as NSString? ?? "").size(withAttributes: [.font: lb.font ?? UIFont.systemFont(ofSize: 12.5)]).width
+        return CGSize(width: max(co, w + 8 + 3 + (coGiot ? 13 : 0)), height: co)
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let g = coGiot ? dp(11) : 0
-        gi.frame = CGRect(x: dp(5), y: dp(5), width: dp(9), height: dp(12))
-        lb.frame = CGRect(x: g, y: 0, width: bounds.width - g, height: bounds.height - dp(1))
+        layer.cornerRadius = bounds.height / 2
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        nenL.frame = bounds; nenL.cornerRadius = bounds.height / 2
+        CATransaction.commit()
+        let g: CGFloat = coGiot ? 12 : 0
+        gi.frame = CGRect(x: 5, y: (bounds.height - 13) / 2, width: 11, height: 13)
+        lb.frame = CGRect(x: g, y: 0, width: bounds.width - g, height: bounds.height - 1)
     }
 }
 
@@ -136,6 +232,8 @@ final class Luot: UIView {
     var bay = false
     /** Đang đứng chờ chạm tiếp (currentMove): ô sáng ngoài cùng nhịp và có gạch chân. */
     var cho = false
+    /** Màn dạy (bản 21/12): 3 sao + một đốm cho mỗi lần chạm theo kịch bản; hết đốm từ phải sang trái. */
+    var day = false
     /** Đổi màn (hoặc đổi số ô) thì sao mọc lại từ đầu. */
     var khoa = ""
     /** Tâm từng ô (toạ độ của thanh), để chấm lượt bay ra từ đúng ô. */
@@ -190,11 +288,14 @@ final class Luot: UIView {
         let calm = UIAccessibility.isReduceMotionEnabled
         if khoa != khoaCu || sangTu.count != n { khoaCu = khoa; sangTu = Array(repeating: now, count: n); tatTu = Array(repeating: -9, count: n) }
         let compact = n > 10, dense = n > 6
-        let S = dp(compact ? 23 : dense ? 27 : 29)
-        let D = compact ? min(dp(11), dp(162) / CGFloat(max(1, n - 3))) : dp(dense ? 11 : 13)
-        let dm = compact ? 0 : dp(dense ? 3 : 4.5)
-        let gap = dp(compact ? 3 : dense ? 5 : 7)
-        let padH = dp(compact ? 8 : dense ? 11 : 13), padV = dp(4), bd = dp(1.5)
+        // bản 21/12: mọi số đo theo em, cỡ chữ = max(12, mặt phím / 3) (dense 12.8, compact 13.5) → thanh mảnh hơn, theo cỡ phím
+        let F = max(compact ? 13.5 : dense ? 12.8 : 12, Phim.matCo / 3)
+        let S = F * (compact ? 1.4375 : dense ? 1.6875 : 1.8125)
+        let D = compact ? min(F * 0.6875, F * 10.125 / CGFloat(max(1, n - 3))) : F * (dense ? 0.6875 : 0.8125)
+        let dm = compact ? 0 : F * (dense ? 0.1875 : 0.28125)
+        let gap = F * (compact ? 0.25 : dense ? 0.3125 : 0.4375)
+        let padH = F * (compact ? 0.5 : dense ? 0.6875 : 0.8125), padV = F * 0.25, bd: CGFloat = 1.5
+        let rB = F * 0.625   // bo góc thanh của da hổ phách
         var inner = gap * CGFloat(n - 1); for i in 0..<n { inner += i < 3 ? S : D + 2 * dm }
         let W = inner + 2 * (padH + bd), H = S + 2 * (padV + bd)
         let k = min(1, (bounds.width - dp(14)) / W)
@@ -202,32 +303,33 @@ final class Luot: UIView {
         g.translateBy(x: bounds.midX, y: bounds.midY); g.scaleBy(x: k, y: k); g.translateBy(x: -bounds.midX, y: -bounds.midY)
         let L = (bounds.width - W) / 2, T = (bounds.height - H) / 2, cy = T + H / 2
         // bóng gờ nâu
-        UIColor(hex: "#863917").setFill(); UIBezierPath(roundedRect: CGRect(x: L, y: T + dp(2), width: W, height: H), cornerRadius: dp(10)).fill()
+        UIColor(hex: "#863917").setFill(); UIBezierPath(roundedRect: CGRect(x: L, y: T + 2, width: W, height: H), cornerRadius: rB).fill()
         let dong = ["#ffefb5", "#d88a36", "#854222", "#eda84d"].map { UIColor(hex: $0).cgColor }
         let gd = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: dong as CFArray, locations: [0, 0.38, 0.74, 1])!
-        g.saveGState(); UIBezierPath(roundedRect: CGRect(x: L, y: T, width: W, height: H), cornerRadius: dp(10)).addClip()
+        g.saveGState(); UIBezierPath(roundedRect: CGRect(x: L, y: T, width: W, height: H), cornerRadius: rB).addClip()
         g.drawLinearGradient(gd, start: CGPoint(x: 0, y: T), end: CGPoint(x: 0, y: T + H), options: []); g.restoreGState()
         let inR = CGRect(x: L + bd, y: T + bd, width: W - 2 * bd, height: H - 2 * bd)
-        g.saveGState(); UIBezierPath(roundedRect: inR, cornerRadius: dp(8.5)).addClip()
+        g.saveGState(); UIBezierPath(roundedRect: inR, cornerRadius: rB - bd).addClip()
         let gk = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#e0191327").cgColor, UIColor(hex: "#ea3c2431").cgColor] as CFArray, locations: [0, 1])!
         g.drawLinearGradient(gk, start: CGPoint(x: 0, y: inR.minY), end: CGPoint(x: 0, y: inR.maxY), options: [])
         let gl = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#bf050116").cgColor, UIColor.clear.cgColor] as CFArray, locations: [0, 1])!
-        g.drawLinearGradient(gl, start: CGPoint(x: 0, y: inR.minY), end: CGPoint(x: 0, y: inR.minY + dp(7)), options: [])
+        g.drawLinearGradient(gl, start: CGPoint(x: 0, y: inR.minY), end: CGPoint(x: 0, y: inR.minY + F * 0.45), options: [])
         g.restoreGState()
-        // hai hạt kim cương ở hai đầu
-        for x in [L - dp(1), L + W + dp(1)] {
+        // hai hạt kim cương ở hai đầu: cạnh .5em, bo .125em, lòi ra .3125em
+        let kc = F * 0.25
+        for x in [L - F * 0.3125 + kc, L + W + F * 0.3125 - kc] {
             g.saveGState(); g.translateBy(x: x, y: cy); g.rotate(by: .pi / 4)
-            let r = CGRect(x: -dp(4), y: -dp(4), width: dp(8), height: dp(8))
-            UIColor(hex: "#63371c").setFill(); UIBezierPath(roundedRect: r.offsetBy(dx: dp(1), dy: dp(1)), cornerRadius: dp(2)).fill()
-            g.saveGState(); UIBezierPath(roundedRect: r, cornerRadius: dp(2)).addClip()
-            g.drawLinearGradient(gd, start: CGPoint(x: 0, y: -dp(4)), end: CGPoint(x: 0, y: dp(4)), options: []); g.restoreGState()
+            let r = CGRect(x: -kc, y: -kc, width: 2 * kc, height: 2 * kc)
+            UIColor(hex: "#63371c").setFill(); UIBezierPath(roundedRect: r.offsetBy(dx: 1, dy: 1), cornerRadius: F * 0.125).fill()
+            g.saveGState(); UIBezierPath(roundedRect: r, cornerRadius: F * 0.125).addClip()
+            g.drawLinearGradient(gd, start: CGPoint(x: 0, y: -kc), end: CGPoint(x: 0, y: kc), options: []); g.restoreGState()
             g.restoreGState()
         }
         var x = L + bd + padH
         var tam: [CGPoint] = []
         let gach = { (cx: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) in
-            g.saveGState(); g.setShadow(offset: .zero, blur: dp(4), color: UIColor(hex: "#ffaf38").cgColor)
-            UIColor(hex: "#ffefb1").setFill(); UIBezierPath(roundedRect: CGRect(x: cx - w / 2, y: y, width: w, height: h), cornerRadius: dp(3)).fill()
+            g.saveGState(); g.setShadow(offset: .zero, blur: F * 0.25, color: UIColor(hex: "#ffaf38").cgColor)
+            UIColor(hex: "#ffefb1").setFill(); UIBezierPath(roundedRect: CGRect(x: cx - w / 2, y: y, width: w, height: h), cornerRadius: h / 2).fill()
             g.restoreGState()
         }
         for i in 0..<n {
@@ -236,7 +338,8 @@ final class Luot: UIView {
             tam.append(CGPoint(x: bounds.midX + (cx - bounds.midX) * k, y: bounds.midY + (cy - bounds.midY) * k))
             let tieu = bay && !thang && laSao && i == c          // sao vừa dùng, đàn còn đang bay
             let on = i < c || tieu
-            let chon = cho && !thang && on && i == c - 1
+            // màn dạy: chỉ đốm kế tiếp có gạch chân, không bao giờ là sao (lessonSteps của bản 21/12)
+            let chon = cho && !thang && on && i == c - 1 && !(day && laSao)
             if on && sangTu[i] < 0 { sangTu[i] = now }      // vừa sáng lại (lùi lại): mọc lại
             if !on && sangTu[i] >= 0 { sangTu[i] = -1; tatTu[i] = now }
             if laSao {
@@ -284,7 +387,7 @@ final class Luot: UIView {
                     }
                 }
                 g.restoreGState()
-                if chon { gach(cx, cy + S / 2, dp(12), dp(2)) }
+                if chon { gach(cx, cy + S / 2, F * 0.75, F * 0.125) }
             } else {
                 let lost = !on && i >= n - mat
                 let r = D / 2
@@ -299,10 +402,10 @@ final class Luot: UIView {
                 }
                 if chon {
                     // lượt kế tiếp: viền mảnh cách 2 điểm và gạch chân (dot8.currentMove của web)
-                    UIColor(hex: "#fffac8").setStroke(); g.setLineWidth(dp(1))
-                    let o = r + dp(2.5)
+                    UIColor(hex: "#fffac8").setStroke(); g.setLineWidth(1)
+                    let o = r + F * 0.125 + 0.5
                     g.strokeEllipse(in: CGRect(x: cx - o, y: cy - o, width: 2 * o, height: 2 * o))
-                    gach(cx, cy + dp(dense ? 9 : 10), dp(10), dp(3))
+                    gach(cx, cy + F * (dense ? 0.5625 : 0.625), F * 0.625, F * 0.1875)
                 }
             }
         }
@@ -415,8 +518,8 @@ final class Hud {
     func tatBaoNgay() { tatId += 1; baoV.alpha = 0; baoV.isHidden = true }
 
     private var khenId = 0
-    /** Chữ khen bay lên 1,12 s (praiseHome8 của web). theo: nối tiếp chữ vừa hiện thì bắt đầu gần chỗ cũ. y: mép trên chữ. */
-    func khen(_ text: String, theo: Bool, giua: CGFloat, y: CGFloat, rong: CGFloat) {
+    /** Chữ khen bay lên 1,12 s (praiseHome8 của web; lúc thắng 1,02 s theo bản 21/12). theo: nối tiếp chữ vừa hiện thì bắt đầu gần chỗ cũ. y: mép trên chữ. */
+    func khen(_ text: String, theo: Bool, giua: CGFloat, y: CGFloat, rong: CGFloat, dai: Double = 1.12) {
         khenId += 1; let id = khenId
         let v = khenV
         let noi = theo && !v.isHidden
@@ -433,14 +536,14 @@ final class Hud {
         let tr = CAKeyframeAnimation(keyPath: "transform"); tr.values = [tf(noi ? 1 : 8, 0.978), tf(0, 1), tf(-1, 1), tf(-5, 0.996)].map { NSValue(caTransform3D: $0) }
         let nhip = [CAMediaTimingFunction(controlPoints: 0.2, 0.56, 0.28, 1), CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeIn)]
         for a in [op, tr] { a.keyTimes = [0, 0.28, 0.74, 1]; a.timingFunctions = nhip }
-        let gr = CAAnimationGroup(); gr.animations = [op, tr]; gr.duration = 1.12
+        let gr = CAAnimationGroup(); gr.animations = [op, tr]; gr.duration = dai
         v.layer.opacity = 0
         #if DEBUG
         let dk = UserDefaults.standard.double(forKey: "dungKhen")
         if dk > 0 { gr.beginTime = 0.0001; v.layer.speed = 0; v.layer.timeOffset = dk; v.layer.add(gr, forKey: "khen"); return }   // -dungKhen s: đứng hình chữ khen ở giây s để chụp
         #endif
         v.layer.add(gr, forKey: "khen")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.12) { [weak self] in if self?.khenId == id { v.isHidden = true } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + dai) { [weak self] in if self?.khenId == id { v.isHidden = true } }
     }
     func tatKhen() { khenId += 1; khenV.layer.removeAllAnimations(); khenV.isHidden = true }
 
@@ -458,6 +561,11 @@ final class Hud {
     }
 
     private var lacGY = 0
+    /** Số màn dạy luật (chấm tiến độ ở thanh dưới). */
+    static let SO_DAY = 5
+    /** Số lần chạm theo kịch bản của từng màn dạy (cham +1, lui −1 như lessonSteps của web), khớp GameView.DAY. */
+    static let BUOC_DAY = [1, 2, 2, 3, 3]
+    static func buocDay(_ li: Int) -> Int { BUOC_DAY[safe: li] ?? 0 }
     /** Vẽ lại theo ván đang chơi. chuaVuon: chưa ra khu vườn lần nào. */
     func update(_ g: GameView, chuaVuon: Bool, progress: Progress) {
         top.lvName.text = Chu.T("man", ["n": g.li + 1])
@@ -467,28 +575,41 @@ final class Hud {
         top.setChips(g.danMau())
         let day = g.isTutorial
         let n = g.han
-        // màn dạy (Hud.kt của Android): không có thanh sao, giữa hàng nút là chấm tiến độ dạy
-        top.luot.isHidden = !(n > 0 && !day)
-        if n > 0 && !day {
+        // bản 21/12: màn dạy cũng có thanh sao — 3 sao + một đốm cho mỗi lần chạm theo kịch bản (lessonSteps), hết dần từ phải sang trái
+        top.luot.isHidden = !(n > 0 || day)
+        top.luot.day = day
+        if day {
+            let tong = 3 + Hud.buocDay(g.li), dung = max(0, min(tong - 3, g.taps))
+            top.luot.thang = g.winning; top.luot.n = tong; top.luot.bay = false; top.luot.mat = 0
+            top.luot.cho = !g.winning && !g.over
+            top.luot.khoa = "\(g.loadId)|\(tong)"
+            top.luot.c = g.winning ? 3 : tong - dung
+            top.luot.accessibilityLabel = Chu.T("day_luot", ["a": dung, "b": tong - 3])
+            top.luot.setNeedsDisplay()
+        } else if n > 0 {
             top.luot.thang = g.winning; top.luot.n = n; top.luot.bay = g.luotBay; top.luot.cho = g.luotCho; top.luot.khoa = "\(g.loadId)|\(n)"
             top.luot.c = g.winning ? min(3, g.stars()) : max(0, min(n, g.sparks)); top.luot.mat = g.lostTaps
             top.luot.accessibilityLabel = g.winning ? Chu.T("a_sao", ["n": top.luot.c]) : Chu.T("a_con", ["a": top.luot.c, "b": n])
             top.luot.setNeedsDisplay()
         }
         bottom.day = day
-        if day { bottom.dots.dots = g.tutorialDots() }
+        // 5 chấm, mỗi màn dạy một chấm: màn đang chơi vàng (thắng rồi thì xanh), màn đã có sao xanh, còn lại viền tối
+        if day { bottom.dots.dots = (0..<Hud.SO_DAY).map { $0 == g.li ? (g.winning ? 0 : 1) : progress.stars($0) > 0 ? 0 : 2 } }
         let b = bottom
         b.undo.pulse = g.undoPulse(); b.reset.pulse = g.resetPulse()
         if g.lacGY != lacGY {
             lacGY = g.lacGY
             // không lắc khi Reduce Motion, màn dạy, nút đang tắt, hoặc hết gợi ý mà không đủ sương đổi
             let gc0 = g.goiCon, het = gc0 >= 0 && gc0 < 1 && progress.suong < Progress.GIA_GY
-            if g.lacGY > 0 && !day && g.canHint() && !het && !UIAccessibility.isReduceMotionEnabled { b.hint.lac() }
+            if g.lacGY > 0 && !day && g.canHint() && !het && !g.winning && !g.over && !UIAccessibility.isReduceMotionEnabled { b.hint.lac() }
         }
+        // §2.5: đang lắc mà thắng / hết ván / vào màn dạy thì dừng lắc ngay (dungLac của web)
+        if g.winning || g.over || day { b.hint.dungLac() }
         b.undo.enable(g.canUndo()); b.hint.enable(g.canHint())
-        // màn dạy (base 6 .day #reset{display:none}, Android enable(on, day)): không có Chơi lại, phím chưa dùng được thì ẩn hẳn;
+        // màn dạy (.study8.day .tools8 button:disabled{visibility:hidden}): không có Chơi lại, phím chưa dùng được thì ẩn hẳn;
         // tới bước Lùi lại thì có bàn tay chỉ và quầng sáng
         b.undo.isHidden = day && !b.undo.isEnabled; b.hint.isHidden = day && !b.hint.isEnabled; b.reset.isHidden = day
+        b.dots.isHidden = !day || b.hint.isEnabled   // [data-k8=hint]:enabled ~ #bai{display:none}
         b.reset.enable(!day && g.taps > 0)
         b.undo.tayChi = g.dayTayLui
         let gc = g.goiCon
@@ -500,7 +621,7 @@ final class Hud {
             if het && b.hint.isEnabled { b.hint.ico.alpha = 0.55 }
         } else { b.hint.badge.isHidden = true }
         if !day && g.undoLeft >= 0 {
-            b.undo.badge.isHidden = false; b.undo.badge.set("\(g.undoLeft)", sang: g.undoLeft > 0, giot: false); b.undo.badge.alpha = b.undo.isEnabled ? 1 : 0.6
+            b.undo.badge.isHidden = false; b.undo.badge.set("\(g.undoLeft)", sang: g.undoLeft > 0, giot: false)
         } else { b.undo.badge.isHidden = true }
         b.setNeedsLayout()
     }
@@ -579,14 +700,15 @@ final class TopBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let W = bounds.width, p = dp(14), y1 = dp(8) + dp(1)
-        back.frame = CGRect(x: p, y: y1, width: dp(46), height: dp(48))
-        snd.frame = CGRect(x: W - p - dp(46), y: y1, width: dp(46), height: dp(48))
-        help.frame = CGRect(x: snd.frame.minX - dp(8) - dp(46), y: y1, width: dp(46), height: dp(48))
-        lvName.frame = CGRect(x: p + dp(56), y: y1, width: W - 2 * (p + dp(56)) - dp(54), height: dp(46))
-        lvName.center.x = W / 2
-        lvName.frame.size.width = min(lvName.frame.width, W - 2 * (help.frame.width + snd.frame.width + p + dp(10)))
-        lvName.center.x = W / 2
+        // bản 21/12: vùng chạm 48×48, mặt phím nhỏ lại theo --face-size; lề ngang --hud-inset 16 (màn ≤ 350: 10), trên --nav-top 9 (màn thấp ≤ 740: 6)
+        let W = bounds.width, p: CGFloat = W <= 350 ? 10 : 16, y1: CGFloat = UIScreen.main.bounds.height <= 740 ? 6 : 9
+        let o: CGFloat = 48, khe = (0.05 * W - 16).clamped(0, 5)
+        back.frame = CGRect(x: p, y: y1, width: o, height: o)
+        snd.frame = CGRect(x: W - p - o, y: y1, width: o, height: o)
+        help.frame = CGRect(x: snd.frame.minX - khe - o, y: y1, width: o, height: o)
+        lvName.font = UIFont.systemFont(ofSize: (0.09 * W - 8).clamped(17, 25), weight: .black)
+        let le = max(back.frame.maxX, W - help.frame.minX) + 4
+        lvName.frame = CGRect(x: le, y: y1, width: max(0, W - 2 * le), height: o)
         chips.frame = CGRect(x: p, y: dp(60), width: W - 2 * p, height: dp(36))
         let n = chipViews.count, sz = dp(n >= 4 ? 30 : 36), slot = dp(n >= 4 ? 34 : 42)
         var x = (chips.bounds.width - slot * CGFloat(n)) / 2
@@ -603,61 +725,78 @@ final class TopBar: UIView {
     }
 }
 
-/** Thanh dưới: 3 phím vàng gom giữa, rộng tối đa 248 dp: Lùi lại – Gợi ý – Chơi lại. Màn dạy cũng vậy (bản web 21/12), phím chưa dùng được thì tắt. */
+/** Thanh dưới: 3 phím vàng gom giữa, rộng tối đa 252: Lùi lại – Gợi ý – Chơi lại; mỗi ô chạm 84×52 (màn thấp ≤ 740: cao 48).
+ *  Màn dạy (bản 21/12, .study8.day .tools8): lưới 1fr auto 1fr rộng tối đa 360, phím 52×52; ô giữa là Gợi ý hoặc 5 chấm tiến độ dạy. */
 final class BottomBar: UIView {
     var undo: Phim!, hint: Phim!, reset: Phim!
     var day = false { didSet { if day != oldValue { dots.isHidden = !day; setNeedsLayout() } } }
-    /** Chấm tiến độ của phần dạy, nằm giữa Lùi lại và Gợi ý. */
+    /** 5 chấm tiến độ dạy, nằm cùng ô với Gợi ý (ẩn khi Gợi ý bấm được). */
     let dots = ChamDay()
     static var cao: CGFloat { dp(74) }
     func dung() { for v in [undo!, hint!, reset!] { addSubview(v) }; dots.isHidden = true; addSubview(dots) }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let W = bounds.width
+        let W = bounds.width, inset: CGFloat = W <= 350 ? 10 : 16
+        let h: CGFloat = UIScreen.main.bounds.height <= 740 ? 48 : 52, y = dp(4) + (dp(62) - h) / 2
+        func dat(_ v: UIView, _ cx: CGFloat, _ w: CGFloat) {
+            let t = v.transform; v.transform = .identity
+            v.frame = CGRect(x: cx - w / 2, y: y, width: w, height: h); v.transform = t
+        }
         if day {
-            // Android: hàng nút rộng hết màn, Lùi lại · (khoảng trống nặng gấp đôi, có chấm) · Gợi ý
-            let slot = W / 4, y = dp(4)
-            for (v, cx) in [(undo!, slot / 2), (hint!, W - slot / 2)] {
-                let t = v.transform; v.transform = .identity
-                v.frame = CGRect(x: cx - dp(26), y: y + (dp(62) - dp(54)) / 2, width: dp(52), height: dp(54)); v.transform = t
-            }
-            let dw = dots.rong
-            dots.frame = CGRect(x: (W - dw) / 2, y: y + (dp(62) - dp(44)) / 2, width: dw, height: dp(44))
+            let w = min(360, W - 2 * inset), x0 = (W - w) / 2
+            let dw = dots.rong, giua = max(52, dw), ben = (w - giua) / 2
+            dat(undo, x0 + ben / 2, 52); dat(hint, W / 2, 52); dat(reset, x0 + w - ben / 2, 52)
+            dots.frame = CGRect(x: (W - dw) / 2, y: y + (h - dp(44)) / 2, width: dw, height: dp(44))
             return
         }
-        let w = min(dp(248), W - dp(28))
-        let x0 = (W - w) / 2, y = dp(4)
-        let o: [Phim?] = [undo, hint, reset]
-        let slot = w / CGFloat(o.count)
-        for (i, v) in o.enumerated() {
-            guard let v = v else { continue }
-            let t = v.transform; v.transform = .identity
-            v.frame = CGRect(x: x0 + slot * CGFloat(i) + (slot - dp(52)) / 2, y: y + (dp(62) - dp(54)) / 2, width: dp(52), height: dp(54))
-            v.transform = t
-        }
+        let w = min(252, W - 2 * inset), x0 = (W - w) / 2, slot = w / 3
+        for (i, v) in [undo!, hint!, reset!].enumerated() { dat(v, x0 + slot * (CGFloat(i) + 0.5), slot) }
     }
 }
 
-/** Hàng chấm tiến độ dạy (Hud.kt của Android): xanh đã xong, vàng có quầng là màn đang học, xanh than là chưa tới; tâm cách nhau 30 dp. */
+/** Hàng 5 chấm tiến độ dạy (#bai của bản 21/12), mỗi màn dạy một chấm, cỡ --page-dot = clamp(11, 3.9% bề ngang, 17), cách 1,24 chấm:
+ *  chưa tới thu .76, lòng #202941 viền trong #7583a0; xong #7fd08a; đang học phóng 1.32, lòng #ffe38b → #ffcf5f, quầng vàng. */
 final class ChamDay: UIView {
     var dots: [Int] = [] { didSet { if dots != oldValue { setNeedsDisplay() } } }
-    private static let BUOC: CGFloat = 30
-    var rong: CGFloat { dp(14) * 2 + CGFloat(max(1, dots.count)) * dp(ChamDay.BUOC) }
+    private var pd: CGFloat { (UIScreen.main.bounds.width * 0.039).clamped(11, 17) }
+    /** Bề ngang hàng chấm (thêm lề cho quầng của chấm đang học). */
+    var rong: CGFloat { let n = CGFloat(max(1, dots.count)); return n * pd + (n - 1) * pd * 1.24 + 2 * ChamDay.LE }
+    private static let LE: CGFloat = 14
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ rect: CGRect) {
         guard let g = UIGraphicsGetCurrentContext() else { return }
-        let y = bounds.height / 2, o = dp(14)
+        let y = bounds.height / 2, d = pd, cs = CGColorSpaceCreateDeviceRGB()
         for (i, st) in dots.enumerated() {
-            let x = o + dp(ChamDay.BUOC / 2) + CGFloat(i) * dp(ChamDay.BUOC)
-            let r = dp(6.5) * (st == 1 ? 1.25 : 1)
-            if st == 1 {
-                let R = min(r + dp(11), y - dp(0.5))
-                let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(255, 196, 84, 216).cgColor, UIColor(255, 196, 84, 0).cgColor] as CFArray, locations: [r / R, 1])!
-                g.drawRadialGradient(gr, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: R, options: [])
+            let x = ChamDay.LE + d / 2 + CGFloat(i) * d * 2.24
+            switch st {
+            case 1:
+                let r = d * 1.32 / 2
+                // box-shadow 0 0 4px 1px #ffb52d, 0 0 5px 7px #ffbc43eb, 0 0 12px 7px #ffac3080
+                let R = r + 7 + 8
+                let q = CGGradient(colorsSpace: cs, colors: ["#ebffbc43", "#ebffbc43", "#80ffac30", "#00ffac30"].map { UIColor(hex: $0).cgColor } as CFArray,
+                                   locations: [0, (r + 4.5) / R, (r + 9) / R, 1])!
+                g.drawRadialGradient(q, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: R, options: [])
+                let m = CGGradient(colorsSpace: cs, colors: [UIColor(hex: "#ffe38b").cgColor, UIColor(hex: "#ffcf5f").cgColor] as CFArray, locations: [0, 1])!
+                g.saveGState(); g.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)); g.clip()
+                g.drawRadialGradient(m, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: r, options: [])
+                g.restoreGState()
+            case 0:
+                let r = d / 2, o = CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)
+                g.saveGState(); g.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor(hex: "#66101046").cgColor)
+                UIColor(hex: "#7fd08a").setFill(); g.fillEllipse(in: o); g.restoreGState()
+                // inset 0 1px 2px #d9ffdf80: ánh sáng mép trên
+                g.saveGState(); g.addEllipse(in: o); g.clip()
+                let a = CGGradient(colorsSpace: cs, colors: [UIColor(hex: "#80d9ffdf").cgColor, UIColor(hex: "#00d9ffdf").cgColor] as CFArray, locations: [0, 1])!
+                g.drawLinearGradient(a, start: CGPoint(x: 0, y: o.minY), end: CGPoint(x: 0, y: o.minY + 3), options: []); g.restoreGState()
+            default:
+                let r = d * 0.76 / 2, o = CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)
+                UIColor(hex: "#202941").setFill(); g.fillEllipse(in: o)
+                g.saveGState(); g.addEllipse(in: o); g.clip()
+                let a = CGGradient(colorsSpace: cs, colors: [UIColor(hex: "#990a1327").cgColor, UIColor(hex: "#000a1327").cgColor] as CFArray, locations: [0, 1])!
+                g.drawLinearGradient(a, start: CGPoint(x: 0, y: o.minY), end: CGPoint(x: 0, y: o.minY + 5), options: []); g.restoreGState()
+                UIColor(hex: "#7583a0").setStroke(); g.setLineWidth(1.5); g.strokeEllipse(in: o.insetBy(dx: 0.75, dy: 0.75))
             }
-            UIColor(hex: st == 0 ? "#7FD08A" : st == 1 ? "#FFCF6B" : "#33407A").setFill()
-            g.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
         }
         accessibilityLabel = "\(dots.firstIndex(of: 1).map { $0 + 1 } ?? dots.count)/\(dots.count)"
     }

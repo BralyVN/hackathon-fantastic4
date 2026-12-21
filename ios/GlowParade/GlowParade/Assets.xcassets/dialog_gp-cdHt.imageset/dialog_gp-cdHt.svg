@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="512" height="512"><defs><linearGradient id="gpPearl" x2=".18" y2="1"><stop stop-color="#fff"/><stop offset=".56" stop-color="#f7fcff"/><stop offset="1" stop-color="#b5c9ee"/></linearGradient><linearGradient id="gpGold" x2=".15" y2="1"><stop stop-color="#fff2a7"/><stop offset=".55" stop-color="#ffc65a"/><stop offset="1" stop-color="#ec862b"/></linearGradient><linearGradient id="gpLake" x2=".18" y2="1"><stop stop-color="#9cf9ff"/><stop offset=".6" stop-color="#48bcef"/><stop offset="1" stop-color="#4070bb"/></linearGradient></defs><g fill="url(#gpPearl)" stroke="#62361f" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><g>
+    <path d="M3 19V15C3 -2 29 -2 29 15V19H25V15C25 4 7 4 7 15V19Z"/>
+    <path d="M26 21Q26 28 17 28" stroke="#fff5ca" stroke-width="2.6" fill="none"/>
+    <rect x="2" y="14" width="8" height="11" rx="3.5" fill="url(#gpGold)"/>
+    <rect x="22" y="14" width="8" height="11" rx="3.5" fill="url(#gpGold)"/>
+    <rect x="12" y="25" width="8" height="5" rx="2.5"/>
+   </g>
+   </g></svg>

@@ -290,4 +290,26 @@ final class GardenArt {
         let e = dp(b)
         return UIImage(cgImage: cg, scale: s / e, orientation: .up).resizableImage(withCapInsets: UIEdgeInsets(top: e, left: e, bottom: e, right: e), resizingMode: .stretch)
     }
+
+    // ---------- ánh sáng của cảnh thắng 21/12 (GP2.shine, glint62 của web) ----------
+    private var sangC = [String: CGImage]()
+    private var loeC = [String: CGImage]()
+    /** Quầng shine màu c (75% → 27% → 0, vẽ cộng sáng): ảnh vuông, khung = tâm ± bán kính. */
+    func sang(_ c: UIColor) -> CGImage {
+        let (r, g, b) = GardenArt.rgb(c)
+        let key = "\(Int(r * 255))-\(Int(g * 255))-\(Int(b * 255))"
+        if let i = sangC[key] { return i }
+        let i = GardenArt.radial(c, 128, [(0, 0.75), (0.5, 0.27), (1, 0)])
+        sangC[key] = i; return i
+    }
+    func sang(_ h: String) -> CGImage { sang(UIColor(hex: h)) }
+    /** Sao loé bốn cánh (glint62) màu h: cánh dọc dài 1,5 bán kính, ảnh vuông cạnh 3 bán kính (khung = tâm ± 1,5r). */
+    func loe(_ h: String) -> CGImage {
+        if let i = loeC[h] { return i }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; f.preferredRange = .standard
+        let i = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96), format: f).image { ctx in
+            Dom61.glint(ctx.cgContext, 48, 48, 32, UIColor(hex: h).cgColor)
+        }.cgImage!
+        loeC[h] = i; return i
+    }
 }

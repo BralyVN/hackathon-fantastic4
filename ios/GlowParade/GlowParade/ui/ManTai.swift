@@ -23,7 +23,12 @@ final class ManTai: UIView {
         }
         return d
     }()
-    private let saoAnh = ManTai.ANH["sao"]
+    /** Sao ở đầu thanh tải = sao thưởng trong game (litAward, SaoVe) thay ảnh tai_sao riêng của màn tải (21/12). Vẽ sẵn ở cỡ 2·20 điểm, cắt bỏ lề. */
+    private let saoAnh: UIImage? = {
+        let S: CGFloat = 40, img = SaoVe.anh(S, 1), P = SaoVe.le(S) * img.scale
+        guard let cg = img.cgImage?.cropping(to: CGRect(x: P, y: P, width: S * img.scale, height: S * img.scale)) else { return ManTai.ANH["sao"] }
+        return UIImage(cgImage: cg, scale: img.scale, orientation: .up)
+    }()
     private var daPhu = false
     /** Gọi 0,28 s trước khi hết, với tâm cửa nhà trong cảnh (toạ độ của view): bắt đầu lớp phủ ấm. */
     var phuAm: ((CGPoint) -> Void)?
@@ -289,7 +294,8 @@ final class ManTai: UIView {
         let size = (mid ? 0.67 : 0.46) * b + a * (mid ? 1.74 + 0.055 * pulse : 0.93 + 0.035 * pulse)
         let ob = pose(i, t)
         let bank = mid ? -0.09 + ob * 0.38 : side * (0.18 + 0.31 * sin(a * .pi)) + ob * 0.28
-        return (X, Y, size, bank)
+        // 21/12: đom đóm nhỏ lại: con giữa ×.80, hai bên ×.86
+        return (X, Y, size * (mid ? 0.80 : 0.86), bank)
     }
 
     private lazy var canh: UIImage? = {

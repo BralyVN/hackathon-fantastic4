@@ -184,7 +184,7 @@ final class GioiThieu: UIView {
         let bw = max(84, boQua.label.intrinsicContentSize.width + 30)
         cao(boQua, ht); boQua.frame = CGRect(x: 15, y: sa.top + 10, width: bw, height: ht)
         cao(loa, ht); loa.frame = CGRect(x: W - 15 - ht, y: sa.top + 10, width: ht, height: ht)
-        let li = ht * 0.71
+        let li = ht * 0.76   // 21/12: loa 76% nút
         loaAnh.frame = CGRect(x: (ht - li) / 2, y: (ht - li) / 2 - 1.5, width: li, height: li)
         // nút dưới cùng
         let hn = min(57, max(46, 0.0645 * H))
@@ -259,6 +259,7 @@ final class GioiThieu: UIView {
         if done { return }
         if !calm && page != n && age > 0 { chupCu() }
         page = n; begin = CACurrentMediaTime(); age = 0; prev = -1; lit = [nil, nil]
+        Do.man(n == -1 ? "language" : "intro")
         buoc.isHidden = n < 1; boQua.isHidden = n < 1 || n == 4
         tiep.isHidden = n == -1; chuV.isHidden = n == -1
         for b in denNut { b.isHidden = n != 2 }
@@ -372,6 +373,7 @@ final class GioiThieu: UIView {
     }
     private func chonNgu(_ m: String) {
         guard m != Chu.ngu else { return }
+        Do.su("language_change", ["from": Chu.ngu, "to": m]); Do.nguoi("app_language", m)
         Chu.chon(m)
         sfx.play("go", rate: 1.24, vol: 0.9 * 0.62)
         dungBang(hieuUng: false)

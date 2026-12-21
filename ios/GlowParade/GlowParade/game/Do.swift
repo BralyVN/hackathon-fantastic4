@@ -1,0 +1,93 @@
+import UIKit
+
+/**
+ Đo hành vi người chơi theo kế hoạch đo (docs/tracking-plan.md, PO duyệt P0 ngày 18/12/2026) — bản iOS của track/Do.kt.
+ Tên sự kiện và tham số giữ đúng như Android để số liệu hai nền tảng gộp chung một bảng.
+ Mọi sự kiện đi qua Do.su(): bản Debug in ra console ("[Do] ..."); app có Firebase (FirebaseAnalytics + GoogleService-Info.plist)
+ thì gửi lên Firebase Analytics. Firebase được gọi qua runtime ObjC: build chưa có Firebase vẫn chạy, chỉ không gửi đi.
+ Repo public: không đưa GoogleService-Info.plist vào repo.
+ */
+enum Do {
+    private static let ud = UserDefaults.standard
+    private static var debug: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }()
+    /** Sự kiện vừa bắn (để bản Debug soát lại). */
+    private(set) static var gan: [(String, [String: Any])] = []
+    private static var daInit = false
+
+    static func initDo() {
+        if daInit { return }
+        daInit = true
+        // FirebaseApp.configure() nếu có Firebase và có file cấu hình
+        if let app = NSClassFromString("FIRApp") as? NSObject.Type,
+           Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
+            let sel = NSSelectorFromString("configure")
+            if app.responds(to: sel) { app.perform(sel) }
+        }
+        if debug { print("[Do] Firebase: " + (fb != nil ? "bật" : "chưa có Firebase/GoogleService-Info.plist, chỉ ghi console")) }
+        nguoi("tester", debug ? "1" : "0")
+        if ud.object(forKey: "do_t_mo") == nil { ud.set(Date().timeIntervalSince1970, forKey: "do_t_mo") }
+    }
+    private static var fb: NSObject.Type? {
+        guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else { return nil }
+        return NSClassFromString("FIRAnalytics") as? NSObject.Type
+    }
+    /** Lúc mở app lần đầu (giây kể từ 1970). */
+    static func tMo() -> TimeInterval { ud.object(forKey: "do_t_mo") as? TimeInterval ?? Date().timeIntervalSince1970 }
+
+    /** Bắn sự kiện name với các tham số (bỏ qua giá trị nil). Bool ghi 0/1, chuỗi cắt 100 ký tự. */
+    static func su(_ name: String, _ p: KeyValuePairs<String, Any?> = [:]) {
+        var m = [String: Any](); var thuTu: [String] = []
+        for (k, v) in p {
+            guard let v = v else { continue }
+            let g: Any
+            switch v {
+            case let b as Bool: g = b ? 1 : 0
+            case let i as Int: g = i
+            case let d as Double: g = d
+            case let f as CGFloat: g = Double(f)
+            case let f as Float: g = Double(f)
+            default: g = String(String(describing: v).prefix(100))
+            }
+            m[k] = g; thuTu.append(k)
+        }
+        gan.append((name, m)); if gan.count > 50 { gan.removeFirst() }
+        if debug { print("[Do] \(name) {" + thuTu.map { "\($0)=\(m[$0]!)" }.joined(separator: ", ") + "}") }
+        guard let f = fb else { return }
+        let sel = NSSelectorFromString("logEventWithName:parameters:")
+        if f.responds(to: sel) { f.perform(sel, with: name, with: m as NSDictionary) }
+    }
+
+    /** Thuộc tính người chơi (gắn vào mọi sự kiện sau đó). */
+    static func nguoi(_ k: String, _ v: String?) {
+        if debug { print("[Do] user_property \(k)=\(v ?? "nil")") }
+        guard let f = fb else { return }
+        let sel = NSSelectorFromString("setUserPropertyString:forName:")
+        if f.responds(to: sel) { f.perform(sel, with: v as NSString?, with: k as NSString) }
+    }
+
+    /** screen_view: màn hình đang mở. Không ghi lại nếu vẫn là màn hình đó. */
+    private static var manNay: String?
+    static func man(_ ten: String) {
+        if ten == manNay { return }
+        manNay = ten
+        su("screen_view", ["screen_name": ten, "screen_class": ten])
+    }
+
+    // ---------- đếm lưu trong máy ----------
+    /** Tăng bộ đếm k và trả số mới (ví dụ số lần vào một màn từ khi cài). */
+    @discardableResult static func dem(_ k: String) -> Int { let n = ud.integer(forKey: "do_" + k) + 1; ud.set(n, forKey: "do_" + k); return n }
+    /** Cờ một lần: lần đầu gọi trả true. */
+    static func lanDau(_ k: String) -> Bool { if ud.bool(forKey: "do1_" + k) { return false }; ud.set(true, forKey: "do1_" + k); return true }
+
+    /** ram_class: lt3, 3to4, gt4 (GB). */
+    static func ramClass() -> String {
+        let gb = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        return gb < 3 ? "lt3" : gb <= 4.2 ? "3to4" : "gt4"
+    }
+}

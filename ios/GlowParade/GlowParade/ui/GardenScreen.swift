@@ -35,10 +35,16 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
     /** Đèn đang diễn cảnh sáng lên. t: đồng hồ, s: độ sáng, goc: vùng vừa sáng trọn, o: ô đất vừa mở, n: hạt sương mang theo. */
     final class DenAnim {
         let i: Int; var t: CGFloat; var s: CGFloat; let moi: Bool; let hoa: Bool; let goc: Int; let th: Reward?; let o: Int; let n: Int
-        init(i: Int, t: CGFloat, s: CGFloat, moi: Bool, hoa: Bool, goc: Int = -1, th: Reward? = nil, o: Int = -1, n: Int = 0) {
-            self.i = i; self.t = t; self.s = s; self.moi = moi; self.hoa = hoa; self.goc = goc; self.th = th; self.o = o; self.n = n
+        /** Số sao trước lần thắng này (sao mới nảy lần lượt từ đây). */
+        var old: Int
+        init(i: Int, t: CGFloat, s: CGFloat, moi: Bool, hoa: Bool, goc: Int = -1, th: Reward? = nil, o: Int = -1, n: Int = 0, old: Int = 0) {
+            self.i = i; self.t = t; self.s = s; self.moi = moi; self.hoa = hoa; self.goc = goc; self.th = th; self.o = o; self.n = n; self.old = old
         }
     }
+    /** Lúc đèn bật trong cảnh thắng (gardenIgnition của web 21/12). */
+    static let MOI_LUA: CGFloat = 0.86
+    /** Chơi lại một màn đã thắng (gardenReplay của web): chỉ diễn phần nhìn (loé, sao nảy, tia sao), không giữ điều khiển vườn; hết sau 2 giây. */
+    private var vR: DenAnim?
     /** Hoạt cảnh lần đầu ra vườn. g: lúc cả góc vườn sáng (-1 là chưa), den: số hạt đã bay về, du: phần hạt bay về cùng lúc góc vườn sáng. */
     final class Gt { var t: CGFloat = 0; var g: CGFloat = -1; var den = 0; var du: Int; var buoc = 0; init(du: Int) { self.du = du } }
     private(set) var vA: DenAnim?
@@ -124,6 +130,11 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
     private var calmG: Bool { UIAccessibility.isReduceMotionEnabled }
     // năm khu vườn
     private let vkhu = UIView()
+    private let vkhuNen = CAGradientLayer()
+    /** Nền che phần bản đồ sau hàng trên và thanh khu (clip-path + ::before của #vcuon 21/12): bản đồ chỉ lộ từ dưới thanh khu. */
+    private let vdau = UIView()
+    private let vdauDoc = CAGradientLayer()
+    private let vdauTron = CAGradientLayer()
     private var khuNut = [GardenKhuNut]()
     private var khuAnGT = false
     // câu báo ngắn
@@ -186,11 +197,21 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         for p in 0..<VSO { let k = GardenKhu(self, p); khus.append(k); daiV.addSubview(k) }
         cuonV.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(chamVuon(_:))))
 
+        // nền che sau phần đầu: dọc #101e40 → #0c1530 (tới 10 dp cuối) → trong; trên cùng quầng elip #263d72 ở giữa mép trên
+        vdauDoc.colors = [UIColor(hex: "#101e40").cgColor, UIColor(hex: "#0c1530").cgColor, UIColor(hex: "#0c153000").cgColor]
+        vdauTron.type = .radial
+        vdauTron.colors = [UIColor(hex: "#263d72").cgColor, UIColor(hex: "#263d7200").cgColor]; vdauTron.locations = [0, 0.7]
+        vdauTron.startPoint = CGPoint(x: 0.5, y: 0); vdauTron.endPoint = CGPoint(x: 1.2, y: 1)
+        vdau.layer.addSublayer(vdauDoc); vdau.layer.addSublayer(vdauTron)
+        vdau.layer.zPosition = 1.5   // trên lớp LOP (1), dưới hàng trên và thanh khu (2)
+        addSubview(vdau)
+
         // hàng trên: hạt sương bên trái, cài đặt bên phải
         vtopNen.colors = [UIColor(8, 12, 30, 209).cgColor, UIColor(8, 12, 30, 0).cgColor]
         vtop.layer.addSublayer(vtopNen)
         vtop.isUserInteractionEnabled = true
         addSubview(vtop)
+        vtop.layer.zPosition = 2
         vsuongNen.image = art.cat9("nvien", 64, 22)
         vsuong.addSubview(vsuongNen)
         vsGiot.image = art.giot; vsGiot.contentMode = .scaleAspectFit
@@ -201,7 +222,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         vsuong.isAccessibilityElement = true; vsuong.accessibilityTraits = .button
         vsuong.addTarget(self, action: #selector(bamSuong), for: .touchUpInside)
         vtop.addSubview(vsuong)
-        let cdNen = UIImageView(image: art.cat9("nxanh", 62, 17)); cdNen.isUserInteractionEnabled = false; cdNen.tag = 1
+        let cdNen = UIImageView(image: app.kit.img("nvang")); cdNen.contentMode = .scaleToFill; cdNen.isUserInteractionEnabled = false; cdNen.tag = 1
         vcaiDat.addSubview(cdNen)
         let br = GardenBanhRang(); br.tag = 2; vcaiDat.addSubview(br)
         vcaiDat.isAccessibilityElement = true; vcaiDat.accessibilityTraits = .button
@@ -219,8 +240,11 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         addSubview(vgt)
 
         // năm khu vườn: luôn hiện giữa, ngay dưới thanh trên
-        vkhu.backgroundColor = UIColor(12, 18, 44, 219)
-        vkhu.layer.borderWidth = dp(1.5); vkhu.layer.borderColor = UIColor(255, 210, 122, 71).cgColor
+        // 21/12: thanh tách khỏi bản đồ: nền xanh đêm đổ dọc, viền 1 dp #d29a52, bóng 0 3 6
+        vkhuNen.colors = ["#27375bfa", "#141f40fa", "#101632fa"].map { UIColor(hex: $0).cgColor }; vkhuNen.locations = [0, 0.58, 1]
+        vkhu.layer.addSublayer(vkhuNen)
+        vkhu.layer.borderWidth = dp(1); vkhu.layer.borderColor = UIColor(hex: "#d29a52").cgColor
+        vkhu.layer.shadowColor = UIColor(hex: "#04091c").cgColor; vkhu.layer.shadowOpacity = 0.44; vkhu.layer.shadowRadius = dp(3); vkhu.layer.shadowOffset = CGSize(width: 0, height: dp(3))
         for p in 0..<VSO {
             let b = GardenKhuNut(anh: app.kit.img("tg\(p * 2 % 10)"), khoa: app.kit.img("ikhoa"))
             b.addTarget(self, action: #selector(bamKhu(_:)), for: .touchUpInside)
@@ -228,11 +252,12 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
             vkhu.addSubview(b); khuNut.append(b)
         }
         addSubview(vkhu)
+        vkhu.layer.zPosition = 2
 
         // câu báo ngắn
         vbao.backgroundColor = UIColor(14, 21, 48, 240)
         vbao.layer.cornerRadius = dp(18)
-        vbao.alpha = 0; vbao.isUserInteractionEnabled = false
+        vbao.alpha = 0; vbao.isUserInteractionEnabled = false; vbao.layer.zPosition = 2
         vbaoChu.numberOfLines = 0
         vbao.addSubview(vbaoChu)
         addSubview(vbao)
@@ -318,7 +343,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         vsuongNen.frame = vsuong.bounds
         dat(vsGiot, CGRect(x: dp(15), y: dp(10), width: dp(22), height: dp(24)))
         vs.frame = CGRect(x: dp(15 + 22 + 6), y: 0, width: vsw, height: dp(44))
-        vcaiDat.frame = CGRect(x: W - sa.right - dp(12) - dp(44), y: y0, width: dp(44), height: dp(44))
+        vcaiDat.frame = CGRect(x: W - sa.right - dp(10) - dp(48), y: y0 - dp(2), width: dp(48), height: dp(48))
         // bộ đếm lớn: giọt 62, cách 14, số 46 (rộng ít nhất 1,4 chữ) trên dòng chữ nhỏ; đệm 12 · 30 · 12 · 22, giữa ngang, cách trên 15%
         do {
             let so = vgtSo.sizeThatFits(CGSize(width: 999, height: 999)), chu = vgtChu.sizeThatFits(CGSize(width: 999, height: 999))
@@ -332,18 +357,32 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
             vgtSo.frame = CGRect(x: x, y: y, width: cw, height: so.height)
             vgtChu.frame = CGRect(x: x, y: y + so.height + dp(3), width: cw, height: chu.height)
         }
-        vcaiDat.viewWithTag(1)?.frame = vcaiDat.bounds
-        vcaiDat.viewWithTag(2)?.frame = CGRect(x: dp(9), y: dp(9), width: dp(26), height: dp(26))
+        vcaiDat.viewWithTag(1)?.frame = vcaiDat.bounds.insetBy(dx: dp(2), dy: dp(2))
+        vcaiDat.viewWithTag(2)?.frame = CGRect(x: dp(11), y: dp(10), width: dp(26), height: dp(26))
         // năm khu vườn
-        let kw = dp(18) + CGFloat(VSO) * dp(50) + CGFloat(VSO - 1) * dp(5)
-        vkhu.frame = CGRect(x: (W - kw) / 2, y: sa.top + dp(60), width: kw, height: dp(60))
-        vkhu.layer.cornerRadius = dp(30)
-        for (p, b) in khuNut.enumerated() { dat(b, CGRect(x: dp(9) + CGFloat(p) * dp(55), y: dp(5), width: dp(50), height: dp(50))) }
+        // 21/12: rộng min(304, W - 16), nút clamp(44, 14,2% W, 48) dàn đều hai đầu, đệm 5 · 9 · 6, bo 40
+        let nw = min(dp(48), max(dp(44), W * 0.142))
+        let kw = max(min(dp(304), W - dp(16)), dp(18) + CGFloat(VSO) * nw + CGFloat(VSO - 1) * dp(4)), kh = dp(5) + nw + dp(6)
+        vkhu.frame = CGRect(x: (W - kw) / 2, y: sa.top + dp(61), width: kw, height: kh)
+        vkhu.layer.cornerRadius = min(dp(40), kh / 2)
+        vkhu.layer.shadowPath = UIBezierPath(roundedRect: vkhu.bounds, cornerRadius: min(dp(40), kh / 2)).cgPath
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        vkhuNen.frame = vkhu.bounds; vkhuNen.cornerRadius = vkhu.layer.cornerRadius
+        CATransaction.commit()
+        let gap = VSO > 1 ? (kw - dp(18) - CGFloat(VSO) * nw) / CGFloat(VSO - 1) : 0
+        for (p, b) in khuNut.enumerated() { dat(b, CGRect(x: dp(9) + CGFloat(p) * (nw + gap), y: dp(5), width: nw, height: nw)) }
+        // nền che phần đầu: cao mapHead + 10
+        let mh = vkhu.frame.maxY + dp(8)
+        vdau.frame = CGRect(x: 0, y: 0, width: W, height: mh + dp(10))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        vdauDoc.frame = vdau.bounds; vdauTron.frame = vdau.bounds
+        vdauDoc.locations = [0, NSNumber(value: Double(max(0, (vdau.bounds.height - dp(10)) / vdau.bounds.height))), 1]
+        CATransaction.commit()
         // câu báo
         let bw = min(W - dp(28), dp(360))
         let ts = vbaoChu.sizeThatFits(CGSize(width: bw - dp(32), height: .greatestFiniteMagnitude))
         let bwh = CGSize(width: min(bw, ts.width + dp(32)), height: ts.height + dp(18))
-        dat(vbao, CGRect(x: (W - bwh.width) / 2, y: sa.top + dp(122), width: bwh.width, height: bwh.height))
+        dat(vbao, CGRect(x: (W - bwh.width) / 2, y: vkhu.frame.maxY + dp(6), width: bwh.width, height: bwh.height))
         vbaoChu.frame = CGRect(x: dp(16), y: dp(9), width: bwh.width - dp(32), height: ts.height)
         // hàng dưới
         let bh = dp(34) + dp(60) + dp(16) + sa.bottom
@@ -455,9 +494,31 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
     /** Cuộn để chỗ có tung độ y (ô) nằm giữa phần vườn còn nhìn thấy; duoiPx: phần bị che ở đáy (mặc định hàng nút dưới). */
     func cuonToi(_ y: CGFloat, _ muot: Bool, _ duoiPx: CGFloat? = nil) {
         guard bounds.height > 10, SH > 0 else { choCuon = { [weak self] in self?.cuonToi(y, false, duoiPx) }; return }
-        let top = safeAreaInsets.top + dp(118)
-        let dd = duoiPx ?? (dp(120) + safeAreaInsets.bottom)
-        let t = (ky0 + y * vu - (top + (bounds.height - top - dd) / 2)).clamped(lo(), hi())
+        let top = mapHead()
+        let dd = duoiPx ?? mapFoot()
+        let room = bounds.height - top - dd
+        var t = (ky0 + y * vu - (top + room / 2)).clamped(lo(), hi())
+        if !dangSua && vGT == nil {
+            // cuonToi 21/12: ưu tiên điểm dừng thấy trọn các hàng 5 đèn (đỉnh hàng: đèn - 2,15 ô; đáy: sao dưới đèn + 28 dp)
+            let V = art.V
+            func s(_ t: CGFloat) -> CGFloat { t + top - ky0 }
+            var stops = [CGFloat]()
+            for j in stride(from: 0, to: VM, by: 5) {
+                let a = (V.choJ(j).y - 2.15) * vu, b = V.choJ(j + 2).y * vu + dp(28)
+                stops.append(a - top + ky0); stops.append(b - room - top + ky0)
+            }
+            func vua(_ t: CGFloat) -> Bool {
+                if t < lo() - 0.5 || t > hi() + 0.5 { return false }
+                let q = y * vu - s(t)
+                if q < vu || q > room - 1.2 * vu - dp(25) { return false }
+                for j in stride(from: 0, to: VM, by: 5) {
+                    let a = (V.choJ(j).y - 2.15) * vu - s(t), b = V.choJ(j + 2).y * vu + dp(28) - s(t)
+                    if b > 0 && a < room && (a < -0.5 || b > room + 0.5) { return false }
+                }
+                return true
+            }
+            if !vua(t), let g = stops.filter(vua).min(by: { abs($0 - t) < abs($1 - t) }) { t = g }
+        }
         datCuon(t, muot)
     }
     /** Đáy khu động nằm sát đáy vùng nhìn: Màn đầu của khu ở dưới, không lộ khu liền trước bên dưới. */
@@ -465,6 +526,10 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         guard bounds.height > 10, SH > 0 else { choCuon = { [weak self] in self?.cuonDayKhu(false) }; return }
         datCuon((ky0 + vH + duoi - bounds.height).clamped(lo(), hi()), muot)
     }
+    /** Mép dưới phần đầu (thanh khu + 8 dp): bản đồ lộ từ đây (--map-head của web). */
+    func mapHead() -> CGFloat { vkhu.frame.height > 0 ? vkhu.frame.maxY + dp(8) : safeAreaInsets.top + dp(128) }
+    /** Phần che ở đáy: từ đỉnh nút Chơi + 10 dp (--map-foot của web). */
+    func mapFoot() -> CGFloat { vbot.frame.height > 0 ? bounds.height - (vbot.frame.minY + dp(34)) + dp(10) : dp(96) + safeAreaInsets.bottom }
     private func khuGiua() -> Int { (VSO - 1 - Int(floor((cuon + bounds.height * 0.55) / SH))).clamped(0, VSO - 1) }
     /** Được đổi khu động theo vị trí cuộn không: không lúc đang diễn cảnh thắng, lần đầu ra vườn, bàn tay chỉ, trang trí. */
     private func choCuonKhu() -> Bool { vA == nil && vGT == nil && vHD == nil && !dangSua && !doiMo }
@@ -507,8 +572,10 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
             for i in (k * 5)..<(k * 5 + 5) where pr.stars(i) <= 0 { tron = false }
             let c = Progress.O_CAN.firstIndex(of: pr.thangVung(k)) ?? -1
             vA = DenAnim(i: th.i, t: th.moi ? 0 : 0.84, s: th.moi ? 0 : 1, moi: th.moi, hoa: th.hoa, goc: tron ? k : -1, th: th.reward,
-                         o: th.moi && c >= 0 && !pr.moHet ? k * 3 + c : -1)
+                         o: th.moi && c >= 0 && !pr.moHet ? k * 3 + c : -1, old: GardenScreen.saoCu(th))
         }
+        // chơi lại không thêm đèn / hoa: chỉ diễn phần nhìn, đồng hồ bắt đầu ở .52
+        vR = thap.flatMap { th in vA == nil ? DenAnim(i: th.i, t: 0.52, s: 1, moi: false, hoa: false, old: GardenScreen.saoCu(th)) : nil }
         dangSua = false; oChon = -1; xemDo = ""
         vsua.isHidden = true; duoi = 0
         let cho = thap.map { $0.reward.n + $0.reward.vung } ?? 0
@@ -544,7 +611,11 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         if vA != nil || vGT != nil || doiMo { return }
         if !moKhu(p) { app.haptic("rigid"); bao(Chu.T("truoc", ["n": p * VM]), 1.8); return }
         sfx("go", r: 1.1, g: 0.7)
-        if p == vp { cuonDayKhu(true) } else { doiKhuMo(p, dau: true) }
+        if p == vp {
+            // 21/12: thanh khu không còn che hàng 16–20, nên màn tới lượt ở hàng đó thì cuộn thẳng tới
+            let next = toi() - p * VM
+            if next >= 15 && next < VM { cuonToi(art.V.choJ(next).y - 1.2, true) } else { cuonDayKhu(true) }
+        } else { doiKhuMo(p, dau: true) }
     }
 
     private var doiMo = false
@@ -563,7 +634,8 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         ketVA()
         vp = p; xoaTia(); oChon = -1; xemDo = ""
         nutVuon()
-        if dau { cuonDayKhu(false) }
+        vR = nil
+        if dau { let next = toi() - p * VM; if next >= 15 && next < VM { cuonToi(art.V.choJ(next).y - 1.2, false) } else { cuonDayKhu(false) } }
         else if !giu { let t = toi(); cuonToi(art.V.choJ(t >= 0 && t / VM == p ? t % VM : 0).y - 1.2, false) }
         nutTrang()
         // doiKhu của LopVuon: xoá, đổi bộ, chào khu mới (cuộn liền qua khu khác thì không chào)
@@ -784,6 +856,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
     private func lopTren(_ hien: Bool) {
         for v in [vtop, vbot] { v.isHidden = !hien }
         vkhu.isHidden = !hien || khuAnGT
+        vdau.isHidden = vkhu.isHidden
     }
 
     /** Ô để cuộn tới khi mở Trang trí: ô trống đã mở của góc goc (nếu có), không thì ô trống gần chỗ trang trí lần trước
@@ -893,14 +966,22 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         if !im { sfx("go", r: 1.15, g: 0.7) }
     }
 
+    /** decor_place của bản Android: đặt, dời, cất hay mua món trang trí. */
+    private func doDatMon(_ o: Int, _ k: String, _ a: String) {
+        Do.su("decor_place", ["garden": vp + 1, "corner": (o % 12) / 3 + 1, "slot": o % 3 + 1, "item": k, "action": a, "price": Progress.DOK[k]?.gia])
+        Do.nguoi("decor_count", String(pr.vi.optJ("o")?.d.count ?? 0))
+    }
     private func bamDat() {
         let o = oChon, k = xemDo
         if o < 0 || k.isEmpty { return }
         let q = art.V.oDat[o % 12]
         let khu = khus[vp]
-        if pr.monO(o) == k { pr.catDo(o); sfx("lui"); chonO(o); nutTrang(); khu.veSang(); return }
+        if pr.monO(o) == k { pr.catDo(o); doDatMon(o, k, "store"); sfx("lui"); chonO(o); nutTrang(); khu.veSang(); return }
+        let cu = pr.dangO(vp, k)
         let kq = pr.datDo(vp, o, k)
         if kq == 0 { app.haptic("rigid"); bao(Chu.T("themhat"), 1.9); return }
+        doDatMon(o, k, kq == 2 ? "buy_place" : cu >= 0 ? "move" : "place_owned")
+        if kq == 2 { Do.su("spend_virtual_currency", ["virtual_currency_name": "dew", "value": Progress.DOK[k]?.gia ?? 0, "item_name": "decor_\(k)", "balance_after": pr.suong]) }
         let p = vp
         if kq == 2 { vNo[o] = -1 }
         chonO(-1)
@@ -940,7 +1021,11 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         guard p >= 0, p < khus.count else { return }
         // lớp LOP bật: nửa số tia 2D, cộng hiệu ứng của bộ (tia của LopVuon)
         var n = n0
-        if let l = lopV, l.ok, p == vp { n = (n0 + 1) / 2; l.tiaVuon(x, y, n0, c) }
+        if vA != nil || vGT != nil {
+            // 21/12: lúc diễn cảnh thắng / lần đầu ra vườn chỉ còn hạt 2D (7 / 4 / 2), bỏ chùm nổ của bộ
+            if calmG { return }
+            n = n0 >= 30 ? 7 : n0 >= 12 ? 4 : 2
+        } else if let l = lopV, l.ok, p == vp { n = (n0 + 1) / 2; l.tiaVuon(x, y, n0, c) }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for _ in 0..<n {
             let a = U(0, 6.283), v = U(0.5, 2.6)
@@ -1161,6 +1246,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         for v in [vbot, vcaiDat] as [UIView] { v.isHidden = gt }
         khuAnGT = gt
         vkhu.isHidden = vtop.isHidden || gt
+        vdau.isHidden = vkhu.isHidden
         cuonV.isScrollEnabled = !gt
     }
 
@@ -1191,17 +1277,19 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         for a in vD.values {
             let t0 = a.t
             a.t += dt
-            a.s = GardenArt.ease((a.t - 0.85) / 0.9)
+            a.s = GardenArt.ease((a.t - 0.85) / 0.56)
             func qua(_ q: CGFloat) -> Bool { t0 < q && a.t >= q }
             let c = choDen(a.i), m = art.mauDen(a.i)
             if qua(0.86) {
-                sfx("on_\(COL[m % COL.count])", x: c.x); app.haptic("medium"); tia(0, c.x + 0.5, c.y - 0.5, 30, m); nutVuon()
+                sfx("on_\(COL[m % COL.count])", x: c.x); app.haptic("medium"); tia(0, c.x, c.y - 0.5, 30, m); nutVuon()
                 if a.n > 0 { let n = a.n; bayGiot(0, c.x, c.y - 0.6, n, ve: true) { [weak self] in self?.sfx("suong"); G.den += n; self?.demSuong(G.den) } }
             }
             if a.hoa && qua(1.2) { for h in GardenScreen.HV { tia(0, c.x + h.0, c.y + h.1, 5, m) } }
             if a.t < 1.9 { het = false }
             if a.t > -0.1 && a.t < 2.2 { khu.dens[a.i]?.capNhat(); khu.capNhatSangDen(a.i, a.s) }
+            if a.t > 0.5 && a.t < 2.3 { canhDen(a, khu) } else if a.t >= 2.3 && a.t - dt < 2.3 { khu.dens[a.i]?.hetCanh() }
         }
+        if G.g >= 0 { khu.buocHang(0, 4, G.t - G.g) }
         if G.g < 0 {
             if !het { return }
             G.g = G.t
@@ -1401,6 +1489,8 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
     private func ketVA() {
         guard let a = vA else { return }
         vA = nil
+        let k = khus[(a.i / VM).clamped(0, VSO - 1)]
+        k.dens[a.i]?.hetCanh(); k.buocHang(0, 0, -1)
         langDen(a.i / VM)
         demSuong(pr.suong)
     }
@@ -1430,14 +1520,16 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         let p = (a.i / VM).clamped(0, VSO - 1)
         let khu = khus[p]
         let c = choDen(a.i), m = art.mauDen(a.i)
-        a.s = a.moi ? GardenArt.ease((a.t - 0.85) / 0.9) : 1
+        a.s = a.moi ? GardenArt.ease((a.t - 0.85) / 0.56) : 1
         if a.moi && a.t > 0.8 && a.t < 2.0 { khu.dens[a.i]?.capNhat(); khu.capNhatSangDen(a.i, a.s) }
         else if a.hoa && a.t > 1.1 && a.t < 2.1 { khu.dens[a.i]?.capNhatHoa() }
+        canhDen(a, khu)
+        if a.goc >= 0 && p == vp { khu.buocHang((a.goc % 4) * 5, a.i % 5, a.t - 1.6) }
         if qua(0.86), let th = a.th, th.n > 0 {
             let n = th.n
             bayGiot(p, c.x, c.y - 0.6, n, ve: true) { [weak self] in guard let self = self else { return }; self.sfx("suong"); self.demSuong(self.sHien + n) }
         }
-        if a.moi && qua(0.86) { sfx("on_\(COL[m % COL.count])", x: c.x); app.haptic("medium"); tia(p, c.x + 0.5, c.y - 0.5, 34, m) }
+        if a.moi && qua(0.86) { sfx("on_\(COL[m % COL.count])", x: c.x); app.haptic("medium"); tia(p, c.x, c.y - 0.5, 34, m) }
         if a.hoa && qua(1.2) { sfx("dau", x: c.x); for h in GardenScreen.HV { tia(p, c.x + h.0, c.y + h.1, 5, m) } }
         if a.goc >= 0 {
             if qua(1.6) {
@@ -1448,11 +1540,8 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
                     bayGiot(p, 5, art.V.choJ(a.goc % 4 * 5).y - 1.6, v, ve: true) { [weak self] in guard let self = self else { return }; self.sfx("suong"); self.demSuong(self.sHien + v) }
                 }
                 for k in 0..<5 { let q = choDen(a.goc * 5 + k); tia(p, q.x, q.y - 0.6, 12, GardenArt.GOLD) }
-                if p == vp, let l = lopV {
-                    let g = a.goc
-                    l.trongGocVe(y: art.V.choJ(g % 4 * 5).y - 1, den: (0..<5).map { k in let m = g * 5 + k, q = choDen(m); return (CGPoint(x: q.x, y: q.y - 0.5), art.mauDen(m)) }, calm: calmG)
-                    if soXongV(p) == VM { let r = vungNhin(); hen(0.6) { [weak self] in guard let self = self, self.vp == p else { return }; self.lopV?.caVuonVe(y0: r.0, y1: r.1) } }
-                }
+                // 21/12: chùm nổ trongGocVe của lớp LOP bỏ, thay bằng ánh chạy qua hàng (buocHang); cả khu sáng trọn vẫn còn caVuonVe
+                if p == vp, lopV != nil, soXongV(p) == VM { let r = vungNhin(); hen(0.6) { [weak self] in guard let self = self, self.vp == p else { return }; self.lopV?.caVuonVe(y0: r.0, y1: r.1) } }
             }
             if a.t > 1.45 && a.t < 2.6 { khu.capNhatSangGoc(a.goc % 4, trongGoc(a.goc)) }
         }
@@ -1463,6 +1552,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         }
         if a.t > 2.7 {
             vA = nil
+            khu.dens[a.i]?.hetCanh(); khu.buocHang(0, 0, -1)
             nutVuon(); demSuong(pr.suong); nutTrang()
             langDen(p)
             let t = toi()
@@ -1471,6 +1561,28 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
                 else if t / VM == vp { cuonToi(art.V.choJ(t % VM).y - 1.2, true) }
             }
         }
+    }
+
+    /** Số sao trước lần thắng (WinInfo chưa mang oldStars): thắng lần đầu 0; lên 3 sao thì 1 hoặc 2 (lấy 2 nếu thắng 3 sao lần này,
+        tức sao thứ ba là sao mới); không đổi thì bằng số sao hiện có. */
+    static func saoCu(_ th: WinInfo) -> Int { th.old }
+    /** Mỗi khung của đèn đang diễn cảnh: loé, lửa, sao nảy, tia sao (gardenFlash / gardenFlame / gardenStars / gardenFanfare). */
+    private func canhDen(_ a: DenAnim, _ khu: GardenKhu) {
+        guard let d = khu.dens[a.i] else { return }
+        // chỗ trống phía trên đèn (ô) tính từ mép dưới thanh khu: tia sao bay thấp lại khi đèn sát mép trên
+        let q = choDen(a.i)
+        let space = (syK(khu.p, q.y - 0.5) - (vGT != nil ? 0 : mapHead())) / max(1, vu)
+        d.buocCanh(a.t, lift: ((space - 0.13) / 1.06).clamped(0, 1))
+        if !calmG && !dangSua && khu.p == vp { d.soV.nay(a.t, old: a.old, n: pr.stars(a.i)) }
+    }
+    /** Cảnh chơi lại (vR): đồng hồ riêng, hết sau 2 giây. */
+    private func buocLai(_ dt: CGFloat) {
+        guard let a = vR else { return }
+        a.t += dt
+        let p = (a.i / VM).clamped(0, VSO - 1)
+        if p != vp || dangSua || vA != nil { vR = nil; khus[p].dens[a.i]?.hetCanh(); return }
+        if a.t > 2.52 { vR = nil; khus[p].dens[a.i]?.hetCanh(); return }
+        canhDen(a, khus[p])
     }
 
     // ---------- vòng lặp khung hình ----------
@@ -1519,6 +1631,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         guard SH > 0 else { return }
         time += dt; dongHo += dt
         buocDen(dt)
+        buocLai(dt)
         buocGT(dt)
         buocDanVuon()
         buocGiot()
@@ -1542,7 +1655,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
             if let a = denMo(i), a.s < 0.5 { continue }
             let c = choDen(i)
             if c.y < r.0 - 1 || c.y > r.1 + 1 { continue }
-            den.append((CGPoint(x: c.x + 0.5, y: c.y - 0.5), art.mauDen(i), i))
+            den.append((CGPoint(x: c.x, y: c.y - 0.5), art.mauDen(i), i))
         }
         l.buocVuon(Float(dt), y0: r.0, y1: r.1, nha: art.V.nha, den: den, calm: calmG)
         l.ve(cs: vu, ox: vox, oy: tren(vp) - cuon)
@@ -1746,46 +1859,97 @@ final class GardenTheMon: UIControl {
     }
 }
 
-/** Nút một khu trên thanh năm khu: ảnh đảo, khoá khi chưa tới, vòng vàng khi đang xem. */
+/** Nút một khu trên thanh năm khu (bản 21/12): mặt tròn xanh đêm có ánh trong, ảnh đảo 86% có bóng, khoá khi chưa tới (mặt sẫm, ảnh xám tối);
+    khu đang xem: viền vàng 2,5 dp, mặt nâu ấm toả tròn, bóng nâu + quầng vàng, phóng 1,08 (ảnh 1,06). Nhấn: lún 1 dp, co .95. */
 final class GardenKhuNut: UIControl {
     private let anh = UIImageView()
     private let khoa = UIImageView()
-    private let vong = CAShapeLayer()
+    private let bongL = CALayer()
+    private let quangL = CALayer()
+    private let matL = CAGradientLayer()
+    private let anhTrong = CAShapeLayer()
+    private let vienL = CAGradientLayer()
+    private let vienMat = CAShapeLayer()
     private let goc: UIImage?
     private var xam: UIImage?
     init(anh img: UIImage?, khoa k: UIImage?) {
         goc = img
         super.init(frame: .zero)
-        layer.addSublayer(vong)
-        vong.fillColor = UIColor(255, 196, 84, 60).cgColor
-        vong.strokeColor = UIColor(rgb: 0xF4B547).cgColor
-        vong.lineWidth = dp(3)
-        vong.isHidden = true
+        quangL.shadowColor = UIColor(hex: "#ffbd4f").cgColor; quangL.shadowOpacity = 0.44; quangL.shadowRadius = dp(4.5); quangL.shadowOffset = .zero
+        quangL.isHidden = true
+        bongL.shadowOffset = CGSize(width: 0, height: dp(2)); bongL.shadowOpacity = 1
+        for l in [quangL, bongL, matL, anhTrong, vienL] as [CALayer] { layer.addSublayer(l) }
+        anhTrong.fillColor = UIColor.clear.cgColor; anhTrong.lineWidth = dp(1); anhTrong.lineCap = .round
+        vienL.colors = ["#fff3b9", "#ffca56", "#f79b30"].map { UIColor(hex: $0).cgColor }; vienL.locations = [0, 0.38, 1]
+        vienMat.fillColor = UIColor.clear.cgColor; vienMat.strokeColor = UIColor.white.cgColor; vienMat.lineWidth = dp(2.5)
+        vienL.mask = vienMat; vienL.isHidden = true
         anh.image = img; anh.contentMode = .scaleAspectFit
+        anh.layer.shadowColor = UIColor(hex: "#050c28").cgColor; anh.layer.shadowOpacity = 0.56; anh.layer.shadowRadius = dp(0.5); anh.layer.shadowOffset = CGSize(width: 0, height: dp(2))
         khoa.image = k; khoa.contentMode = .scaleAspectFit; khoa.isHidden = true
         for v in [anh, khoa] { v.isUserInteractionEnabled = false; addSubview(v) }
         isAccessibilityElement = true; accessibilityTraits = .button
     }
     required init?(coder: NSCoder) { fatalError() }
-    private var chon = false
+    private var chon = false, mo = true
     func dat(mo: Bool, chon: Bool) {
-        if !mo && xam == nil { xam = goc?.multiplied(UIColor(red: 0.45, green: 0.45, blue: 0.52, alpha: 1)) }
+        if !mo && xam == nil { xam = goc.flatMap { GardenKhuNut.xamToi($0) } }
         anh.image = mo ? goc : xam
         khoa.isHidden = mo
-        vong.isHidden = !chon
-        self.chon = chon
+        self.chon = chon; self.mo = mo
+        accessibilityTraits = chon ? [.button, .selected] : .button
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if chon {
+            matL.type = .radial
+            matL.colors = ["#a75e24", "#4f2d2b", "#4f2d2b"].map { UIColor(hex: $0).cgColor }; matL.locations = [0, 0.72, 1]
+            matL.startPoint = CGPoint(x: 0.5, y: 0.5); matL.endPoint = CGPoint(x: 1.2, y: 1.2)
+            bongL.shadowColor = UIColor(hex: "#904212").cgColor; bongL.shadowRadius = 0
+        } else {
+            matL.type = .axial; matL.startPoint = CGPoint(x: 0.5, y: 0); matL.endPoint = CGPoint(x: 0.5, y: 1)
+            matL.colors = (mo ? ["#586c98", "#293d66", "#172548"] : ["#2b3b62", "#233258", "#1b274a"]).map { UIColor(hex: $0).cgColor }
+            matL.locations = [0, 0.55, 1]
+            bongL.shadowColor = UIColor(hex: "#070d25").cgColor; bongL.shadowRadius = dp(1)
+        }
+        anhTrong.strokeColor = UIColor(hex: mo && !chon ? "#c3e3ff7d" : "#00000040").cgColor
+        vienL.isHidden = !chon; quangL.isHidden = !chon
+        CATransaction.commit()
         transform = chon ? CGAffineTransform(scaleX: 1.08, y: 1.08) : .identity
+        anh.transform = chon ? CGAffineTransform(scaleX: 1.06, y: 1.06) : .identity
     }
-    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.8 : 1 } }
+    /** Ảnh khu chưa mở: grayscale(.5) brightness(.5). */
+    private static func xamToi(_ img: UIImage) -> UIImage? {
+        guard let ci = CIImage(image: img) else { return nil }
+        let f = CIFilter(name: "CIColorControls")!
+        f.setValue(ci, forKey: kCIInputImageKey); f.setValue(0.5, forKey: kCIInputSaturationKey)
+        let m = CIFilter(name: "CIColorMatrix")!
+        m.setValue(f.outputImage, forKey: kCIInputImageKey)
+        for (k, v) in [("inputRVector", CIVector(x: 0.5, y: 0, z: 0, w: 0)), ("inputGVector", CIVector(x: 0, y: 0.5, z: 0, w: 0)), ("inputBVector", CIVector(x: 0, y: 0, z: 0.5, w: 0))] { m.setValue(v, forKey: k) }
+        guard let out = m.outputImage, let cg = CIContext().createCGImage(out, from: ci.extent) else { return nil }
+        return UIImage(cgImage: cg, scale: img.scale, orientation: img.imageOrientation)
+    }
+    override var isHighlighted: Bool {
+        didSet {
+            let b: CGAffineTransform = chon ? CGAffineTransform(scaleX: 1.08, y: 1.08) : .identity
+            UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = self.isHighlighted ? b.concatenating(CGAffineTransform(translationX: 0, y: dp(1))).scaledBy(x: 0.95, y: 0.95) : b
+            }
+        }
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        vong.frame = b
-        vong.path = UIBezierPath(ovalIn: b.insetBy(dx: dp(1.5), dy: dp(1.5))).cgPath
+        let tron = UIBezierPath(ovalIn: b).cgPath
+        for l in [quangL, bongL] { l.frame = b; l.shadowPath = tron }
+        matL.frame = b.insetBy(dx: dp(1), dy: dp(1)); matL.cornerRadius = matL.bounds.width / 2
+        anhTrong.frame = b
+        let q = b.insetBy(dx: dp(1.5), dy: dp(1.5))
+        anhTrong.path = UIBezierPath(arcCenter: CGPoint(x: q.midX, y: q.midY), radius: q.width / 2, startAngle: 1.15 * .pi, endAngle: 1.85 * .pi, clockwise: true).cgPath
+        vienL.frame = b; vienMat.frame = b
+        vienMat.path = UIBezierPath(ovalIn: b.insetBy(dx: dp(1.25), dy: dp(1.25))).cgPath
         CATransaction.commit()
-        anh.frame = CGRect(x: (b.width - dp(44)) / 2, y: (b.height - dp(44)) / 2, width: dp(44), height: dp(44))
-        khoa.frame = CGRect(x: b.width - dp(18), y: b.height - dp(20), width: dp(18), height: dp(20))
+        let s = b.width * 0.86
+        anh.bounds = CGRect(x: 0, y: 0, width: s, height: s); anh.center = CGPoint(x: b.midX, y: b.midY)
+        khoa.frame = CGRect(x: b.width - dp(18) + dp(1), y: b.height - dp(20), width: dp(18), height: dp(20))
     }
 }
 

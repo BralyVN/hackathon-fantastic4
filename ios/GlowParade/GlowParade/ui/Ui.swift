@@ -2,7 +2,8 @@
 import UIKit
 
 /** Thông tin một lần thắng màn, để khu vườn diễn cảnh thắp đèn. */
-struct WinInfo { let i: Int; let stars: Int; let moi: Bool; let hoa: Bool; let reward: Reward }
+/// old: số sao tốt nhất của màn trước lần thắng này (0 nếu chưa thắng), để khu vườn diễn đúng số sao cũ.
+struct WinInfo { let i: Int; let stars: Int; let moi: Bool; let hoa: Bool; let reward: Reward; var old: Int = 0 }
 
 /** Những gì các màn hình (khu vườn, bảng Cài đặt, thẻ...) dùng chung, do GameController cung cấp (giao diện App của bản Android). */
 protocol AppHost: AnyObject {
@@ -101,9 +102,9 @@ enum Ui {
     static func nut(_ label: String, chinh: Bool, icon: String? = nil, on: @escaping () -> Void) -> Nut {
         Nut(label, kieu: chinh ? .vang : .tim, icon: icon, on: on)
     }
-    /** Nút thẻ thắng: chính vàng mật ong (cao 60), phụ xanh đêm có biểu tượng nhà (cao 52). */
+    /** Nút thẻ thắng: chính vàng (cao 60), phụ xanh đêm (cao 52); bản 21/12 bỏ biểu tượng trước chữ. */
     static func nut62(_ label: String, chinh: Bool, icon: String = "inha", on: @escaping () -> Void) -> Nut {
-        Nut(label, kieu: chinh ? .mat : .dem, icon: chinh ? nil : icon, on: on)
+        Nut(label, kieu: chinh ? .mat : .dem, on: on)
     }
 
     /** Hàng 3 sao ảnh, sao giữa to hơn (66 · 80 · 66). */
@@ -158,6 +159,9 @@ enum Ui {
         return w
     }
 
+    /** Giá bằng chữ (priceText8 của bản 21/12): "n hạt sương", số 1 dùng dạng số ít ("1 dewdrop"); khoảng trắng không ngắt dòng. */
+    static func giaChu(_ n: Int) -> String { "\(n)\u{00A0}" + (n == 1 ? Chu.T("giot1") : Chu.T("hat").lowercased()) }
+
     /** Hàng ngang các view, chia đều bề ngang. */
     static func hangDeu(_ vs: [UIView], gap: CGFloat = 10) -> UIStackView {
         let h = UIStackView(arrangedSubviews: vs); h.axis = .horizontal; h.distribution = .fillEqually; h.spacing = dp(gap); h.alignment = .fill
@@ -165,7 +169,8 @@ enum Ui {
     }
 }
 
-/** Khung bảng chung (khung8 của bản Android): viền vàng 2dp, nền quầng xanh đêm, vòng trong, bóng đáy. Nội dung xếp dọc trong `stack`. */
+/** Khung bảng chung (bản 21/12 "một viền mảnh"): viền 1 #ffda8bb8, nền quầng xanh đêm #32426b → #1c294c 44% → #101936 90%,
+ *  ánh trong mép trên #fff3d60d, bóng 0 10 28 #03051b80. Nội dung xếp dọc trong `stack`. */
 final class Card: UIView {
     let stack = UIStackView()
     /** Gọi khi người chơi bấm Back / chạm nền (nếu có). */
@@ -174,39 +179,31 @@ final class Card: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false; backgroundColor = .clear; contentMode = .redraw
+        layer.shadowColor = UIColor(hex: "#03051b").cgColor; layer.shadowOpacity = 0.5; layer.shadowRadius = 14; layer.shadowOffset = CGSize(width: 0, height: 10)
         stack.axis = .vertical; stack.alignment = .fill
         addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(23)), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(23)),
-                                     stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(22)), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(30))])
+                                     stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(22)), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(26))])
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ rect: CGRect) {
+    override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: r).cgPath }
+    override func draw(_ rect: CGRect) { Card.ve(bounds, r: r) }
+    /** Vẽ mặt bảng chung vào khung q (dùng lại cho thẻ khác). */
+    static func ve(_ q: CGRect, r R: CGFloat) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let R = r, bw = dp(2)
-        // bóng đáy #29172D
-        var q = bounds; q.origin.y += dp(4); q.size.height -= dp(4)
-        UIColor(hex: "#29172D").setFill(); UIBezierPath(roundedRect: q, cornerRadius: R).fill()
-        q = bounds; q.size.height -= dp(4)
-        // viền vàng chuyển màu
-        c.saveGState(); UIBezierPath(roundedRect: q, cornerRadius: R).addClip()
-        grad(c, ["#FFF4AB", "#D48C38", "#FFDA77", "#B66A26", "#FFCA64"], [0, 0.19, 0.51, 0.84, 1], from: CGPoint(x: 0, y: q.minY), to: CGPoint(x: 0, y: q.maxY))
-        c.restoreGState()
-        q = q.insetBy(dx: bw, dy: bw)
-        c.saveGState(); UIBezierPath(roundedRect: q, cornerRadius: R - bw).addClip()
+        let p = UIBezierPath(roundedRect: q.insetBy(dx: 0.5, dy: 0.5), cornerRadius: R)
+        c.saveGState(); p.addClip()
         let rr = max(q.width, q.height)
         let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: ["#32426B", "#1C294C", "#101936"].map { UIColor(hex: $0).cgColor } as CFArray, locations: [0, 0.44, 0.9])!
         c.drawRadialGradient(g, startCenter: CGPoint(x: q.midX, y: q.minY), startRadius: 0, endCenter: CGPoint(x: q.midX, y: q.minY), endRadius: rr * 0.9, options: .drawsAfterEndLocation)
-        let g2 = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.clear.cgColor, UIColor(hex: "#80080F2E").cgColor] as CFArray, locations: [0, 1])!
-        c.drawLinearGradient(g2, start: CGPoint(x: 0, y: q.maxY - dp(14)), end: CGPoint(x: 0, y: q.maxY), options: [])
+        Card.anhTrong(c, q)
         c.restoreGState()
-        q = q.insetBy(dx: dp(1.5), dy: dp(1.5))
-        let p1 = UIBezierPath(roundedRect: q, cornerRadius: R - bw - dp(1.5)); p1.lineWidth = dp(3); UIColor(hex: "#0E1434").setStroke(); p1.stroke()
-        q = q.insetBy(dx: dp(2), dy: dp(2))
-        let p2 = UIBezierPath(roundedRect: q, cornerRadius: R - bw - dp(3.5)); p2.lineWidth = dp(1); UIColor(hex: "#78D0994C").setStroke(); p2.stroke()
+        p.lineWidth = 1; UIColor(hex: "#B8FFDA8B").setStroke(); p.stroke()
     }
-    private func grad(_ c: CGContext, _ hex: [String], _ loc: [CGFloat], from: CGPoint, to: CGPoint) {
-        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: hex.map { UIColor(hex: $0).cgColor } as CFArray, locations: loc)!
-        c.drawLinearGradient(g, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    /** inset 0 4px 12px #fff3d60d: dải sáng rất nhẹ ở mép trên. */
+    static func anhTrong(_ c: CGContext, _ q: CGRect) {
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#0DFFF3D6").cgColor, UIColor(hex: "#00FFF3D6").cgColor] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(g, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.minY + 16), options: [])
     }
 }
 
@@ -229,13 +226,13 @@ final class Vach: UIView {
     }
 }
 
-/** Nút chữ có nền vẽ tay: vàng / tím (bảng chung), mật ong / xanh đêm (thẻ thắng). Có gờ đáy, nhún khi chạm. */
+/** Nút chữ có nền vẽ tay: vàng / tím (bảng chung), vàng lớn / xanh đêm (thẻ thắng). Bản 21/12: bỏ viền và lớp bóng kính,
+ *  chỉ còn mặt màu, ánh trong 0 3 5 #fffde24d, gờ đáy 3 điểm (nhấn: 1) và bóng mờ 0 5 8 #05081c55; không có biểu tượng trước chữ. */
 final class Nut: UIControl {
     enum Kieu { case vang, tim, mat, dem }
     let kieu: Kieu
     let label: UILabel
     private let on: () -> Void
-    private var icon: UIImageView?
 
     init(_ t: String, kieu: Kieu, icon: String? = nil, on: @escaping () -> Void) {
         self.kieu = kieu; self.on = on
@@ -243,7 +240,7 @@ final class Nut: UIControl {
         switch kieu {
         case .vang: chu = UIColor(hex: "#58250E"); bong = UIColor(hex: "#FFECAA"); size = 17
         case .tim: chu = UIColor(hex: "#FFF8DF"); bong = UIColor(hex: "#372457"); size = 17
-        case .mat: chu = UIColor(81, 42, 11); bong = UIColor(hex: "#FFE39F"); size = 19.4
+        case .mat: chu = UIColor(hex: "#58250E"); bong = UIColor(hex: "#FFECAA"); size = 19.4
         case .dem: chu = UIColor(255, 237, 192); bong = UIColor(11, 20, 52); size = 17.1
         }
         label = Ui.text(size, bold: true, color: chu, center: true, t)
@@ -251,15 +248,12 @@ final class Nut: UIControl {
         Ui.shadow(label, bong, dy: dp(1))
         super.init(frame: .zero)
         isOpaque = false; backgroundColor = .clear; contentMode = .redraw
-        let h = UIStackView(); h.axis = .horizontal; h.alignment = .center; h.spacing = dp(6); h.isUserInteractionEnabled = false
-        if let k = icon, let im = Ui.kit.img(k) {
-            let iv = UIImageView(image: im); iv.contentMode = .scaleAspectFit
-            iv.widthAnchor.constraint(equalToConstant: dp(22)).isActive = true; iv.heightAnchor.constraint(equalToConstant: dp(22)).isActive = true
-            h.addArrangedSubview(iv); self.icon = iv
-        }
+        layer.shadowColor = UIColor(hex: "#05081c").cgColor; layer.shadowOpacity = 0.33; layer.shadowRadius = 4; layer.shadowOffset = CGSize(width: 0, height: 5)
+        let h = UIStackView(); h.axis = .horizontal; h.alignment = .center; h.spacing = 8; h.isUserInteractionEnabled = false
+        // §3.2: biểu tượng trước chữ (icon) đã bỏ, tham số giữ lại cho chỗ gọi cũ
         h.addArrangedSubview(label)
         addSubview(h); h.translatesAutoresizingMaskIntoConstraints = false
-        let go = dp(kieu == .mat || kieu == .dem ? 4 : 3)
+        let go = Nut.GO
         NSLayoutConstraint.activate([h.centerXAnchor.constraint(equalTo: centerXAnchor), h.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -go / 2),
                                      h.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: dp(10)),
                                      h.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(10)),
@@ -268,35 +262,48 @@ final class Nut: UIControl {
         accessibilityLabel = t; isAccessibilityElement = true; accessibilityTraits = .button
     }
     required init?(coder: NSCoder) { fatalError() }
+    static let GO: CGFloat = 3
     @objc private func bam() { on() }
-    override var isHighlighted: Bool { didSet { transform = isHighlighted ? CGAffineTransform(translationX: 0, y: dp(2)).scaledBy(x: 0.98, y: 0.98) : .identity } }
+    override var isHighlighted: Bool {
+        didSet {
+            if isHighlighted == oldValue { return }
+            transform = isHighlighted ? CGAffineTransform(translationX: 0, y: 2).scaledBy(x: 0.985, y: 0.985) : .identity
+            layer.shadowOpacity = isHighlighted ? 0 : 0.33
+            setNeedsDisplay()
+        }
+    }
     override var isEnabled: Bool { didSet { alpha = isEnabled ? 1 : 0.5 } }
+    override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(15)).cgPath }
 
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let thang = kieu == .mat || kieu == .dem
-        let r = dp(thang ? 18 : 15), go = dp(thang ? 4 : 3)
-        let gona: UIColor, mat: [UIColor], vien: UIColor
+        let r = dp(15), go = Nut.GO
+        let gona: UIColor, mat: [UIColor], loc: [CGFloat]
+        var quang: (UIColor, CGFloat, CGFloat, CGFloat)? = nil   // radial ánh ở trên: màu, tâm x, rộng, cao
         switch kieu {
-        case .vang: gona = UIColor(hex: "#863917"); mat = ["#FFD778", "#FBBE52", "#F9AC38", "#DF751E"].map { UIColor(hex: $0) }; vien = UIColor(hex: "#FFDF81")
-        case .tim: gona = UIColor(hex: "#20163F"); mat = ["#8875BD", "#7562A9", "#685099", "#4B347B"].map { UIColor(hex: $0) }; vien = UIColor(hex: "#C8B5F7")
-        case .mat: gona = UIColor(179, 102, 41); mat = [UIColor(255, 223, 131), UIColor(255, 185, 76)]; vien = UIColor(255, 198, 97)
-        case .dem: gona = UIColor(16, 27, 60); mat = [UIColor(64, 85, 132), UIColor(48, 66, 111)]; vien = UIColor(86, 109, 155)
+        case .vang, .mat:
+            gona = UIColor(hex: "#863917"); mat = ["#FFD778", "#F9AC38", "#DF751E"].map { UIColor(hex: $0) }; loc = [0, 0.72, 1]
+            quang = (UIColor(hex: "#FFF4B0"), 0.45, 0.62, 0.36)
+        case .tim:
+            gona = UIColor(hex: "#251646"); mat = ["#8875BD", "#685099", "#4B347B"].map { UIColor(hex: $0) }; loc = [0, 0.66, 1]
+            quang = (UIColor(hex: "#7AAF98DB"), 0.45, 0.55, 0.49)
+        case .dem: gona = UIColor(16, 27, 60); mat = [UIColor(64, 85, 132), UIColor(48, 66, 111)]; loc = [0, 1]
         }
-        var q = bounds; q.origin.y += go; q.size.height -= go
-        gona.setFill(); UIBezierPath(roundedRect: q, cornerRadius: r).fill()
-        q = bounds; q.size.height -= go
-        let p = UIBezierPath(roundedRect: q.insetBy(dx: 0.5, dy: 0.5), cornerRadius: r)
+        let len = isHighlighted ? CGFloat(1) : go
+        var q = bounds; q.size.height -= go
+        gona.setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: len), cornerRadius: r).fill()
+        let p = UIBezierPath(roundedRect: q, cornerRadius: r)
         c.saveGState(); p.addClip()
-        let locs: [CGFloat] = mat.count == 4 ? [0, 0.33, 0.66, 1] : [0, 1]
-        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: mat.map { $0.cgColor } as CFArray, locations: locs)!
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: mat.map { $0.cgColor } as CFArray, locations: loc)!
         c.drawLinearGradient(g, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.maxY), options: [])
-        if !thang {
-            let b = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#39FFF9C8").cgColor, UIColor(hex: "#16FFF9E7").cgColor, UIColor.clear.cgColor] as CFArray, locations: [0, 0.42, 0.43])!
-            c.drawLinearGradient(b, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.maxY), options: [])
+        if let (m, cx, rw, rh) = quang {
+            c.saveGState(); c.translateBy(x: q.minX + q.width * cx, y: q.minY + q.height * 0.05); c.scaleBy(x: q.width * rw, y: q.height * rh)
+            let gq = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [m.cgColor, m.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1])!
+            c.drawRadialGradient(gq, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: []); c.restoreGState()
         }
+        let a = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: isHighlighted ? "#38241120" : "#4DFFFDE2").cgColor, UIColor(hex: isHighlighted ? "#00241120" : "#00FFFDE2").cgColor] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(a, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.minY + 6), options: [])
         c.restoreGState()
-        p.lineWidth = dp(thang ? 1 : 1.5); vien.setStroke(); p.stroke()
     }
 }
 

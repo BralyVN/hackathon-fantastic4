@@ -182,13 +182,16 @@ extension CaiDat {
             let d = dp(1)
             let w = 50 * d, h = 27 * d, x0 = (bounds.width - w) / 2, y0 = (bounds.height - h) / 2
             let R = min(16 * d, h / 2)
-            UIColor(hex: "#070C22").setFill()
-            UIBezierPath(roundedRect: CGRect(x: x0, y: y0 + 2 * d, width: w, height: h), cornerRadius: R).fill()
+            // bản 21/12: rãnh có bóng 0 1px 2px #070c22 và bóng trong mép trên inset 0 2px 3px #08132b45
             let r = CGRect(x: x0, y: y0, width: w, height: h)
+            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: d), blur: 2 * d, color: UIColor(hex: "#070C22").cgColor)
+            UIColor(hex: "#070C22").setFill(); UIBezierPath(roundedRect: r, cornerRadius: R).fill(); c.restoreGState()
             c.saveGState(); UIBezierPath(roundedRect: r, cornerRadius: R).addClip()
             let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                                colors: [UIColor(hex: bat ? "#168453" : "#273652").cgColor, UIColor(hex: bat ? "#4ED587" : "#506285").cgColor] as CFArray, locations: [0, 1])!
             c.drawLinearGradient(g, start: CGPoint(x: 0, y: y0), end: CGPoint(x: 0, y: y0 + h), options: [])
+            let tr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#4508132B").cgColor, UIColor(hex: "#0008132B").cgColor] as CFArray, locations: [0, 1])!
+            c.drawLinearGradient(tr, start: CGPoint(x: 0, y: y0), end: CGPoint(x: 0, y: y0 + 4 * d), options: [])
             c.restoreGState()
             let vien = UIBezierPath(roundedRect: r.insetBy(dx: d / 2, dy: d / 2), cornerRadius: R - d / 2)
             vien.lineWidth = d; UIColor(hex: bat ? "#8EE9A4" : "#7487B3").setStroke(); vien.stroke()
@@ -204,8 +207,9 @@ extension CaiDat {
                 UIBezierPath(roundedRect: CGRect(x: x0 + w - 17 * d, y: y0 + 11 * d, width: 11 * d, height: 3 * d), cornerRadius: 1.5 * d).fill()
             }
             let kx = bat ? x0 + w - d - kr - d : x0 + d + kr + d
-            UIColor(hex: "#800B0D29").setFill()
-            UIBezierPath(ovalIn: CGRect(x: kx - kr, y: cy + 2 * d - kr, width: 2 * kr, height: 2 * kr)).fill()
+            // núm (bản 21/12): bóng 0 1px 2px #0c103544, ánh trong trên #ffffff70, tối trong dưới #30144b26
+            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: d), blur: 2 * d, color: UIColor(hex: "#440C1035").cgColor)
+            UIColor(hex: "#CBD6F2").setFill(); UIBezierPath(ovalIn: CGRect(x: kx - kr, y: cy - kr, width: 2 * kr, height: 2 * kr)).fill(); c.restoreGState()
             c.saveGState()
             UIBezierPath(ovalIn: CGRect(x: kx - kr, y: cy - kr, width: 2 * kr, height: 2 * kr)).addClip()
             if bat {
@@ -217,6 +221,8 @@ extension CaiDat {
                 let lg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.white.cgColor, UIColor(hex: "#C3D1EC").cgColor] as CFArray, locations: [0, 1])!
                 c.drawLinearGradient(lg, start: CGPoint(x: 0, y: cy - kr), end: CGPoint(x: 0, y: cy + kr), options: [])
             }
+            let nk = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#70FFFFFF").cgColor, UIColor(hex: "#00FFFFFF").cgColor, UIColor(hex: "#0030144B").cgColor, UIColor(hex: "#2630144B").cgColor] as CFArray, locations: [0, 0.2, 0.8, 1])!
+            c.drawLinearGradient(nk, start: CGPoint(x: 0, y: cy - kr), end: CGPoint(x: 0, y: cy + kr), options: [])
             c.restoreGState()
             let vong = UIBezierPath(ovalIn: CGRect(x: kx - kr + d / 2, y: cy - kr + d / 2, width: 2 * kr - d, height: 2 * kr - d))
             vong.lineWidth = d; UIColor(hex: bat ? "#FFF7D9" : "#DAE7FF").setStroke(); vong.stroke()
@@ -283,14 +289,15 @@ extension CaiDat {
         var on: (() -> Void)?
         init(icon: UIView, ten t: String, lech: CGFloat, hep: Bool) {
             ten = UILabel()
-            ten.text = t; ten.font = CaiDat.dam(hep ? 15 : 16, .heavy); ten.textColor = CaiDat.XANH; ten.numberOfLines = 0
+            ten.font = CaiDat.dam(hep ? 15 : 16, .heavy); ten.textColor = CaiDat.XANH; ten.numberOfLines = 0
+            ten.text = t
             super.init(frame: .zero)
             layer.cornerRadius = dp(14)
             h.axis = .horizontal; h.alignment = .center; h.isUserInteractionEnabled = false
             h.isLayoutMarginsRelativeArrangement = true
             h.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(6), leading: dp(lech), bottom: dp(6), trailing: dp(lech))
-            CaiDat.co(icon, dp(24), dp(24))
-            h.addArrangedSubview(icon); h.setCustomSpacing(dp(10), after: icon)
+            CaiDat.co(icon, 25, 25)
+            h.addArrangedSubview(icon); h.setCustomSpacing(11, after: icon); self.icon = icon
             h.addArrangedSubview(ten)
             ten.setContentHuggingPriority(.defaultLow, for: .horizontal)
             ten.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -301,7 +308,13 @@ extension CaiDat {
         }
         required init?(coder: NSCoder) { fatalError() }
         @objc private func bam() { on?() }
-        override var isHighlighted: Bool { didSet { backgroundColor = isHighlighted ? UIColor(hex: "#2E7284B3") : .clear } }
+        private weak var icon: UIView?
+        override var isHighlighted: Bool {
+            didSet {
+                backgroundColor = isHighlighted ? UIColor(hex: "#2E7284B3") : .clear
+                icon?.transform = isHighlighted ? CGAffineTransform(scaleX: 0.94, y: 0.94) : .identity
+            }
+        }
     }
 }
 
@@ -315,7 +328,6 @@ final class BangCaiDat: UIView {
     private let phienBan = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
     private var congTac = [String: CaiDat.CongTac]()
     private var hangCT = [String: CaiDat.Hang]()
-    private var bieuAm: CaiDat.BieuTuong?
     private var sao = [UIView]()
     private var giaTriNgu: UILabel?
     private let cuon = UIScrollView()
@@ -355,7 +367,7 @@ final class BangCaiDat: UIView {
             dau.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)), dau.leadingAnchor.constraint(equalTo: leadingAnchor),
             dau.trailingAnchor.constraint(equalTo: trailingAnchor), dau.heightAnchor.constraint(equalToConstant: dp(58)),
             cuon.topAnchor.constraint(equalTo: dau.bottomAnchor), cuon.leadingAnchor.constraint(equalTo: leadingAnchor),
-            cuon.trailingAnchor.constraint(equalTo: trailingAnchor), cuon.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(9 + 4)),   // + 4 gờ đáy của khung
+            cuon.trailingAnchor.constraint(equalTo: trailingAnchor), cuon.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(9)),
             noi.topAnchor.constraint(equalTo: cuon.contentLayoutGuide.topAnchor), noi.bottomAnchor.constraint(equalTo: cuon.contentLayoutGuide.bottomAnchor),
             noi.leadingAnchor.constraint(equalTo: cuon.contentLayoutGuide.leadingAnchor, constant: g),
             noi.trailingAnchor.constraint(equalTo: cuon.contentLayoutGuide.trailingAnchor, constant: -g),
@@ -364,24 +376,25 @@ final class BangCaiDat: UIView {
         ])
         let caoMin = cuon.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(120)); caoMin.isActive = true
 
+        // bản 21/12 (§4.1): biểu tượng hàng là hình vẽ ngọc trai mới (dialog_gp-*), hiệu ứng âm thanh / reset dùng hình loa / mũi tên vòng của phím HUD
         noi.addArrangedSubview(nhom(Chu.T("cd_am"), [
-            hang("nhac", Chu.T("cd_nhac"), [(CaiDat.NOT_NHAC, 0)]),
-            hang("hieu", Chu.T("cd_hieu"), [(CaiDat.LOA, 0), (CaiDat.SONG, 1), (CaiDat.TAT, 1)]),
-            hang("rung", Chu.T("cd_rung"), [(CaiDat.MAY, 0), (CaiDat.MAY_KHAC, 2), (CaiDat.MAY_SONG, 1)], xoay: 16)]))
+            hang("nhac", Chu.T("cd_nhac"), anh("dialog_gp-nhac")),
+            hang("hieu", Chu.T("cd_hieu"), anhKit("xamon_t")),
+            hang("rung", Chu.T("cd_rung"), anh("dialog_gp-rung"))]))
         noi.addArrangedSubview(nhom(Chu.T("cd_chung"), [
-            hang("tb", Chu.T("cd_tb"), [(CaiDat.CHUONG, 0), (CaiDat.CHUONG_DUOI, 0)]),
+            hang("tb", Chu.T("cd_tb"), anh("dialog_gp-tb")),
             // trang chọn ngôn ngữ có cảnh và phần giới thiệu mở toàn màn hình như openLights(-1) / openLights(1) của web
-            muc([(CaiDat.DIA_CAU, 0), (CaiDat.DIA_CAU_KHAC, 2)], Chu.T("ngonngu"), coGiaTri: true) { [weak self] in self?.app.moGioiThieu(-1) },
-            muc([(CaiDat.XEM_LAI, 0), (CaiDat.XEM_LAI_KHAC, 2)], Chu.T("xemlai"), coGiaTri: false) { [weak self] in self?.app.moGioiThieu(1) },
-            muc([(CaiDat.KHIEN, 0), (CaiDat.KHIEN_TICH, 2)], Chu.T("cd_bm"), coGiaTri: false) { [weak self] in self?.moChiTiet(Chu.T("cd_bm"), Chu.T("cd_bm2")) },
-            muc([(CaiDat.GIAY, 0), (CaiDat.GIAY_KHAC, 2)], Chu.T("cd_dk"), coGiaTri: false) { [weak self] in self?.moChiTiet(Chu.T("cd_dk"), Chu.T("cd_dk2")) },
-            muc([(CaiDat.TAI_NGHE_QUAI, 1), (CaiDat.TAI_TRAI, 0), (CaiDat.TAI_PHAI, 0), (CaiDat.TAI_MIC, 0)], Chu.T("cd_ht"), coGiaTri: false) { [weak self] in
+            muc(anh("dialog_gp-cdNgu"), Chu.T("ngonngu"), coGiaTri: true) { [weak self] in self?.app.moGioiThieu(-1) },
+            muc(CaiDat.BieuTuong([(CaiDat.XEM_LAI, 0), (CaiDat.XEM_LAI_KHAC, 2)]), Chu.T("xemlai"), coGiaTri: false) { [weak self] in self?.app.moGioiThieu(1) },
+            muc(anh("dialog_gp-cdBm"), Chu.T("cd_bm"), coGiaTri: false) { [weak self] in self?.moChiTiet(Chu.T("cd_bm"), Chu.T("cd_bm2")) },
+            muc(anh("dialog_gp-cdDk"), Chu.T("cd_dk"), coGiaTri: false) { [weak self] in self?.moChiTiet(Chu.T("cd_dk"), Chu.T("cd_dk2")) },
+            muc(anh("dialog_gp-cdHt"), Chu.T("cd_ht"), coGiaTri: false) { [weak self] in
                 guard let s = self else { return }
                 s.moChiTiet(Chu.T("cd_ht"), Chu.T("cd_ht2", ["v": s.phienBan]))
             }]))
         // anh Khải 19/12: nhóm "Chơi thử": công tắc mở khoá tất cả màn và nút Reset (xoá hết, chơi lại như người mới)
         noi.addArrangedSubview(nhom(Chu.T("cd_thu"), [
-            hang("mohet", Chu.T("cd_mohet"), [(CaiDat.KHOA_MOC, 1), (CaiDat.KHOA_THAN, 0), (CaiDat.KHOA_LO, 2)]),
+            hang("mohet", Chu.T("cd_mohet"), anh("dialog_gp-cdMo")),
             nutXoa()]))
         let pb = Ui.text(13, color: UIColor(hex: "#B3C1E3"), center: true, Chu.T("cd_pb", ["v": phienBan]))
         pb.font = CaiDat.dam(13, .bold)
@@ -420,7 +433,6 @@ final class BangCaiDat: UIView {
             hangCT[k]?.accessibilityValue = b ? "1" : "0"
             if let h = hangCT[k] { h.accessibilityTraits = b ? [.button, .selected] : .button }
         }
-        if let bt = bieuAm { let b = app.caiDat("hieu"); bt.hien(1, b); bt.hien(2, !b) }
         giaTriNgu?.text = Chu.ngus.first { $0.0 == Chu.ngu }?.1 ?? Chu.ngu
     }
 
@@ -462,15 +474,15 @@ final class BangCaiDat: UIView {
                                      tde.leadingAnchor.constraint(greaterThanOrEqualTo: v.leadingAnchor, constant: le),
                                      tde.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -le)])
 
-        // nút đóng: ô vuông vàng (nvang) với dấu X ngọc trai viền nâu
-        let dong = NutDong(img: app.kit.img("nvang")) { [weak self] in
+        // nút đóng (bản 21/12 .dong8): ô 44×44 xanh chàm, hình gp-close 24×24, cách trên 9 phải 10
+        let dong = NutDong { [weak self] in
             guard let s = self else { return }
             s.app.sfx.play("go", pan: 0, rate: 1, vol: 0.5); s.app.showCard(nil)
         }
         dong.accessibilityLabel = Chu.T("a_dongcd")
-        v.addSubview(dong); CaiDat.co(dong, dp(46), dp(46))
-        NSLayoutConstraint.activate([dong.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -dp(hep ? 10 : 14)),
-                                     dong.topAnchor.constraint(equalTo: v.topAnchor, constant: dp(hep ? 5 : 7))])
+        v.addSubview(dong); CaiDat.co(dong, 44, 44)
+        NSLayoutConstraint.activate([dong.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
+                                     dong.topAnchor.constraint(equalTo: v.topAnchor, constant: 9 - dp(7))])
         return v
     }
 
@@ -514,8 +526,19 @@ final class BangCaiDat: UIView {
     }
 
     /** Hàng có công tắc (âm thanh, rung, thông báo, mở khoá tất cả màn). */
-    private func hang(_ k: String, _ ten: String, _ hinh: [(String, Int)], xoay: CGFloat = 0) -> UIView {
-        let bt = CaiDat.BieuTuong(hinh, xoay: xoay); if k == "hieu" { bieuAm = bt }
+    /** Biểu tượng hàng từ asset (vẽ trên khung 32×32). */
+    private func anh(_ ten: String) -> UIView {
+        let iv = UIImageView(image: UIImage(named: ten)); iv.contentMode = .scaleAspectFit; iv.isUserInteractionEnabled = false
+        iv.layer.shadowColor = UIColor(hex: "#110a28").cgColor; iv.layer.shadowOpacity = 0.36; iv.layer.shadowRadius = 0.5; iv.layer.shadowOffset = CGSize(width: 0, height: 1)
+        return iv
+    }
+    /** Biểu tượng hàng từ ảnh kit cắt sát (hình phím HUD: loa, mũi tên vòng). */
+    private func anhKit(_ k: String) -> UIView {
+        let iv = UIImageView(image: CaiDat.anhSat(app.kit, k)); iv.contentMode = .scaleAspectFit; iv.isUserInteractionEnabled = false
+        return iv
+    }
+
+    private func hang(_ k: String, _ ten: String, _ bt: UIView) -> UIView {
         let ct = CaiDat.CongTac(); congTac[k] = ct
         let h = CaiDat.Hang(icon: bt, ten: ten, lech: lech, hep: hep)
         CaiDat.co(ct, dp(50), dp(44))
@@ -532,7 +555,6 @@ final class BangCaiDat: UIView {
                 // thông báo: bộ điều khiển hỏi quyền iOS; quay về app thì veApp đọc lại công tắc
                 s.app.doiCaiDat(k, b)
             }
-            if k == "hieu" { s.bieuAm?.hien(1, b); s.bieuAm?.hien(2, !b) }
             if b && k == "hieu" { s.app.sfx.play("go", pan: 0, rate: 1, vol: 0.6) }
             if b && k == "rung" { s.app.haptic("medium") }
             h.accessibilityValue = b ? "1" : "0"; h.accessibilityTraits = b ? [.button, .selected] : .button
@@ -542,7 +564,7 @@ final class BangCaiDat: UIView {
 
     /** Hàng Reset: bấm lần đầu đổi chữ thành "Bấm lần nữa để xoá hết" (chữ đỏ), bấm lần nữa thì xoá hết và chơi lại từ đầu. */
     private func nutXoa() -> UIView {
-        let h = CaiDat.Hang(icon: CaiDat.BieuTuong([(CaiDat.XOAY, 1), (CaiDat.XOAY_MUI, 1)]), ten: Chu.T("cd_xoa"), lech: lech, hep: hep)
+        let h = CaiDat.Hang(icon: anhKit("xreset_t"), ten: Chu.T("cd_xoa"), lech: lech, hep: hep)
         var chac = false
         h.on = { [weak self, weak h] in
             guard let s = self, let h = h else { return }
@@ -568,19 +590,17 @@ final class BangCaiDat: UIView {
     }
 
     /** Hàng mở bảng phụ: chữ, giá trị vàng (nếu có) và mũi tên. */
-    private func muc(_ hinh: [(String, Int)], _ ten: String, coGiaTri: Bool, on: @escaping () -> Void) -> UIView {
-        let h = CaiDat.Hang(icon: CaiDat.BieuTuong(hinh), ten: ten, lech: lech, hep: hep)
+    private func muc(_ icon: UIView, _ ten: String, coGiaTri: Bool, on: @escaping () -> Void) -> UIView {
+        let h = CaiDat.Hang(icon: icon, ten: ten, lech: lech, hep: hep)
         if coGiaTri {
             let g = UILabel(); g.font = CaiDat.dam(hep ? 13 : 14, .heavy); g.textColor = CaiDat.VANG; g.numberOfLines = 1
             g.setContentCompressionResistancePriority(.required, for: .horizontal); g.setContentHuggingPriority(.required, for: .horizontal)
             h.h.setCustomSpacing(dp(8), after: h.ten)
             h.h.addArrangedSubview(g); giaTriNgu = g
         }
-        // mũi tên: ảnh xchev (chĩa xuống) xoay -90°, ô 27×27 lề trong 6,5 / 8,5
-        let mt = UIView(); CaiDat.co(mt, dp(27), dp(27)); mt.isUserInteractionEnabled = false
-        let iv = UIImageView(image: app.kit.img("xchev")); iv.contentMode = .scaleAspectFit
-        mt.addSubview(iv); CaiDat.ghim(iv, mt, dp(6.5), dp(8.5), dp(6.5), dp(8.5))
-        mt.transform = CGAffineTransform(rotationAngle: -.pi / 2)
+        // mũi tên: hình gp-chevron vàng 16×16 (bản 21/12)
+        let mt = UIImageView(image: UIImage(named: "dialog_gp-chevron")); mt.contentMode = .scaleAspectFit; mt.isUserInteractionEnabled = false
+        CaiDat.co(mt, 16, 16)
         if let last = h.h.arrangedSubviews.last { h.h.setCustomSpacing(dp(coGiaTri ? 1 : 8), after: last) }
         h.h.addArrangedSubview(mt)
         // lề phải trừ 4 như bản Android
@@ -634,42 +654,45 @@ private final class QuangElip: UIView {
     }
 }
 
-/** Nút đóng: ảnh nvang 46×47 và dấu X ngọc trai viền nâu; chạm thì lún xuống 2dp. */
-private final class NutDong: UIControl {
+/** Nút đóng bảng Cài đặt (.dong8 bản 21/12): 44×44 bo 14, nền xanh chàm #525589 → #2e3567 (165°), ánh trong mép trên,
+ *  gờ đáy 0 3 1 #171c42 + bóng 0 4 5 #06092555, hình gp-close 24×24; nhấn thì lún 2 và gờ còn 1. */
+final class NutDong: UIControl {
     private let on: () -> Void
-    init(img: UIImage?, on: @escaping () -> Void) {
+    private let iv = UIImageView(image: UIImage(named: "dialog_gp-close"))
+    init(on: @escaping () -> Void) {
         self.on = on
         super.init(frame: .zero)
-        let iv = UIImageView(image: img); iv.contentMode = .scaleToFill; iv.isUserInteractionEnabled = false
-        addSubview(iv); iv.translatesAutoresizingMaskIntoConstraints = false
-        let x = DauX(); addSubview(x); x.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([iv.centerXAnchor.constraint(equalTo: centerXAnchor), iv.centerYAnchor.constraint(equalTo: centerYAnchor),
-                                     iv.widthAnchor.constraint(equalToConstant: dp(46)), iv.heightAnchor.constraint(equalToConstant: dp(47)),
-                                     x.centerXAnchor.constraint(equalTo: centerXAnchor), x.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -dp(1)),
-                                     x.widthAnchor.constraint(equalToConstant: dp(26)), x.heightAnchor.constraint(equalToConstant: dp(26))])
+        isOpaque = false; backgroundColor = .clear; contentMode = .redraw; clipsToBounds = false
+        iv.contentMode = .scaleAspectFit; iv.isUserInteractionEnabled = false
+        addSubview(iv)
         addTarget(self, action: #selector(bam), for: .touchUpInside)
         isAccessibilityElement = true; accessibilityTraits = .button
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func bam() { on() }
-    override var isHighlighted: Bool { didSet { transform = isHighlighted ? CGAffineTransform(translationX: 0, y: dp(2)) : .identity } }
-
-    private final class DauX: UIView {
-        override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; contentMode = .redraw; isUserInteractionEnabled = false }
-        required init?(coder: NSCoder) { fatalError() }
-        override func draw(_ rect: CGRect) {
-            guard let c = UIGraphicsGetCurrentContext() else { return }
-            let k = bounds.width / 28
-            c.scaleBy(x: k, y: k)
-            let x = CGMutablePath()
-            x.move(to: CGPoint(x: 6, y: 6)); x.addLine(to: CGPoint(x: 22, y: 22)); x.move(to: CGPoint(x: 22, y: 6)); x.addLine(to: CGPoint(x: 6, y: 22))
-            c.setLineCap(.round)
-            c.saveGState(); c.translateBy(x: 0, y: dp(1) / k)
-            c.addPath(x); c.setLineWidth(8); c.setStrokeColor(UIColor(hex: "#79401E").cgColor); c.strokePath(); c.restoreGState()
-            c.addPath(x); c.setLineWidth(8); c.setStrokeColor(UIColor(hex: "#68391F").cgColor); c.strokePath()
-            c.saveGState(); c.addPath(x); c.setLineWidth(5.5); c.replacePathWithStrokedPath(); c.clip()
-            CaiDat.ngoc(c, CGRect(x: 6, y: 6, width: 16, height: 16)); c.restoreGState()
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { setNeedsDisplay(); setNeedsLayout() } } }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let k: CGFloat = isHighlighted ? 2 : 0, s = min(24, bounds.width * 0.55)
+        iv.frame = CGRect(x: (bounds.width - s) / 2, y: (bounds.height - s) / 2 + k, width: s, height: s)
+    }
+    override func draw(_ rect: CGRect) {
+        guard let c = UIGraphicsGetCurrentContext() else { return }
+        let nhan = isHighlighted, r: CGFloat = 14
+        let q = CGRect(x: 0, y: nhan ? 2 : 0, width: bounds.width, height: bounds.height - 4)
+        if !nhan {
+            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: 4), blur: 5, color: UIColor(hex: "#55060925").cgColor)
+            UIColor(hex: "#171c42").setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: 3), cornerRadius: r).fill(); c.restoreGState()
+        } else {
+            UIColor(hex: "#171c42").setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: 1), cornerRadius: r).fill()
         }
+        c.saveGState(); UIBezierPath(roundedRect: q, cornerRadius: r).addClip()
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: "#525589").cgColor, UIColor(hex: "#2e3567").cgColor] as CFArray, locations: [0, 0.84])!
+        // 165°: gần như từ trên xuống, lệch nhẹ sang phải
+        c.drawLinearGradient(g, start: CGPoint(x: q.minX + q.width * 0.37, y: q.minY), end: CGPoint(x: q.minX + q.width * 0.63, y: q.maxY), options: [.drawsAfterEndLocation])
+        let a = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: nhan ? "#55191530" : "#24ffffff").cgColor, UIColor(hex: "#00ffffff").cgColor] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(a, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.minY + (nhan ? 4 : 3)), options: [])
+        c.restoreGState()
     }
 }
 

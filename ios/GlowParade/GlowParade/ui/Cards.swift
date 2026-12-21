@@ -92,10 +92,12 @@ enum Cards {
             else { nut.addArrangedSubview(Ui.nut62(Chu.T(i == 4 ? "tiep" : "vaoman", ["n": i + 2]), chinh: true, on: tiepF)) }
         }
         // anh Khải 19/12: nút phụ "Về vườn" thành "Chơi lại"; về vườn bằng nút Home (bản Android đặt ở góc trái trên màn hình)
-        if !dau && !keo { phu = NutPhu(realm: realm, Chu.T("choilai"), icon: CaiDat.anhSat(app.kit, "xreset_t")) { app.showCard(nil); choiLai() } }
+        // bản 21/12 (§1.3): màn dạy không có nút "Chơi lại" ((finale || led()) && !preview); nút chữ không còn biểu tượng
+        if !dau && !keo && !tay { phu = NutPhu(realm: realm, Chu.T("choilai"), icon: nil) { app.showCard(nil); choiLai() } }
         var nha: UIView? = nil
         if !cv {
-            let h = NutPhu(realm: realm, nil, icon: CaiDat.anhSat(app.kit, "xnha_t")) { app.showCard(nil); veNha() }
+            // nút về vườn: hình nhà ngọc trai mới (hud_pearl_home, §0.2)
+            let h = NutPhu(realm: realm, nil, icon: UIImage(named: "hud_pearl_home") ?? CaiDat.anhSat(app.kit, "xnha_t")) { app.showCard(nil); veNha() }
             h.accessibilityLabel = Chu.T("vevuon")
             h.widthAnchor.constraint(equalToConstant: dp(64)).isActive = true
             nha = h
@@ -123,20 +125,32 @@ enum Cards {
         if !nut.arrangedSubviews.isEmpty { the.stack.addArrangedSubview(nut) }
 
         // nhịp hiện của bản web: khung trồi lên, sao 1-2-3 nảy (trong SaoThe), viên thưởng, rồi các nút
+        // bản 21/12 (§6.1): giấy trồi lên 0,35 s (12 điểm, cubic-bezier(.2,.7,.28,1)); nút 0,35 s từ 0,25 s; quà 0,35 s từ 0,23 s;
+        // dòng tiến độ 0,34 s từ 0,15 s. Nút chỉ bấm được sau 600 ms (WIN_BUTTONS_MS), riêng nút về vườn bấm được ngay.
+        weak var nhaW = nha
         the.vao = { [weak the, weak thuong, weak xd, weak nut, weak keoL] in
             guard let the = the else { return }
             let calm = UIAccessibility.isReduceMotionEnabled
-            the.alpha = 0; if !calm { the.transform = CGAffineTransform(translationX: 0, y: dp(40)) }
-            UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { the.alpha = 1; the.transform = .identity }
+            the.alpha = 0; if !calm { the.transform = CGAffineTransform(translationX: 0, y: 12) }
+            let rise = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0.7), controlPoint2: CGPoint(x: 0.28, y: 1))
+            let a = UIViewPropertyAnimator(duration: 0.35, timingParameters: rise)
+            a.addAnimations { the.alpha = 1; the.transform = .identity }; a.startAnimation()
+            if let n = nut, !calm {
+                func khoa(_ v: UIView, _ mo: Bool) {
+                    if let st = v as? UIStackView { st.arrangedSubviews.forEach { khoa($0, mo) } } else { v.isUserInteractionEnabled = mo || v === nhaW }
+                }
+                n.arrangedSubviews.forEach { khoa($0, false) }
+                after(0.6) { [weak n] in n?.arrangedSubviews.forEach { khoa($0, true) } }
+            }
             func hien(_ v: UIView?, _ delay: Double, _ dur: Double, _ t: CGAffineTransform) {
                 guard let v = v else { return }
                 v.alpha = 0; if !calm { v.transform = t }
                 UIView.animate(withDuration: dur, delay: delay, options: [.curveEaseOut, .allowUserInteraction]) { v.alpha = 1; v.transform = .identity }
             }
-            hien(thuong, 0.32, 0.25, CGAffineTransform(scaleX: 0.6, y: 0.6))
-            hien(xd, 0.33, 0.24, CGAffineTransform(translationX: 0, y: dp(10)))
-            hien(nut, 0.42, 0.23, CGAffineTransform(translationX: 0, y: dp(10)))
-            hien(keoL, 0.4, 0.23, .identity)
+            hien(thuong, 0.23, 0.35, CGAffineTransform(scaleX: 0.6, y: 0.6))
+            hien(xd, 0.15, 0.34, CGAffineTransform(translationX: 0, y: dp(10)))
+            hien(nut, 0.25, 0.35, CGAffineTransform(translationX: 0, y: dp(10)))
+            hien(keoL, 0.15, 0.34, .identity)
         }
         return the
     }
@@ -172,13 +186,13 @@ enum Cards {
             parts.append(l)
         }
         // nút mua: chơi lại màn từ đầu với đốm gốc + 3; thiếu hạt thì mờ, giá đỏ
-        let mua = nut(app, Chu.T("laithem", ["n": Progress.THEM]), chinh: true, icon: "xreset_t") {
+        // §3.3: giá bằng chữ "(n hạt sương)" thay cho ô giọt + số
+        let mua = nut(app, Chu.T("laithem", ["n": Progress.THEM]) + " (" + Ui.giaChu(Progress.GIA_DOM) + ")", chinh: true, icon: "xreset_t") {
             guard p.tru(Progress.GIA_DOM) else { return }
             p.traGoi(i)
             app.showCard(nil); app.sfx.play("suong"); app.haptic("medium")
             muaDom()
         }
-        themVaoNut(mua, giaO(app, Progress.GIA_DOM, mau: du ? .white : UIColor(255, 0x8A, 0x7A)), gap: 8)
         mua.isEnabled = du
         mua.accessibilityLabel = Chu.T("laithem", ["n": Progress.THEM]) + ": " + Chu.T("giamua", ["g": Progress.GIA_DOM])
         parts.append(mua)
@@ -282,13 +296,12 @@ enum Cards {
     static func doiGoiY(app: AppHost, doi: @escaping () -> Void) -> UIView {
         let p = app.progress
         let co = Ui.text(15, color: Ui.CARD_SOFT, center: true, Chu.T("co", ["a": p.suong]))
-        let nut = Ui.nut(Chu.T("doi"), chinh: true) {
+        let nut = Ui.nut(Chu.T("doi") + " " + Ui.giaChu(Progress.GIA_GY), chinh: true) {
             guard p.tru(Progress.GIA_GY) else { return }
             let ph = p.phuM(app.current); ph.put("x", ph.optInt("x") + 1); p.save()
             app.showCard(nil); app.sfx.play("suong"); app.haptic("medium")
             doi()
         }
-        themVaoNut(nut, gia(app, Progress.GIA_GY, mau: UIColor(hex: "#58250E")), gap: 8)
         nut.accessibilityLabel = Chu.T("doi") + " " + Chu.T("giamua", ["g": Progress.GIA_GY])
         let khong = Ui.nut(Chu.T("tunghi"), chinh: false) { app.showCard(nil) }
         return Ui.card(Chu.T("doiy"), [co, nut, khong])
@@ -413,47 +426,9 @@ enum Cards {
         return Ui.center(h)
     }
 
-    /** Nút bảng chung có biểu tượng kit cắt sát đặt trước chữ (Ui.button(…, icon) + nut8 của bản Android). */
+    /** Nút bảng chung. Bản 21/12 (§3.2) bỏ biểu tượng trước chữ: chỉ còn chữ (tham số icon giữ cho chỗ gọi cũ). */
     private static func nut(_ app: AppHost, _ label: String, chinh: Bool, icon: String, on: @escaping () -> Void) -> Nut {
-        let n = Ui.nut(label, chinh: chinh, on: on)
-        if let im = CaiDat.anhSat(app.kit, icon), let h = n.subviews.compactMap({ $0 as? UIStackView }).first {
-            let iv = UIImageView(image: im); iv.contentMode = .scaleAspectFit; CaiDat.co(iv, dp(22), dp(22))
-            h.insertArrangedSubview(iv, at: 0)
-        }
-        return n
-    }
-
-    /** Thêm một phần (ô giá...) vào cuối hàng nội dung của nút Nut. */
-    private static func themVaoNut(_ n: Nut, _ v: UIView, gap: CGFloat) {
-        guard let h = n.subviews.compactMap({ $0 as? UIStackView }).first else { return }
-        if let last = h.arrangedSubviews.last { h.setCustomSpacing(dp(gap), after: last) }
-        v.isUserInteractionEnabled = false
-        h.addArrangedSubview(v)
-    }
-
-    /** Ô giá trên nút mua (.gia): nền rgba(6,12,34,.55), viền rgba(127,208,255,.55), giọt sương + số 17. */
-    private static func giaO(_ app: AppHost, _ n: Int, mau: UIColor) -> UIView {
-        let o = UIView()
-        o.backgroundColor = UIColor(6, 12, 34, 140); o.layer.cornerRadius = dp(14)
-        o.layer.borderWidth = dp(1); o.layer.borderColor = UIColor(127, 208, 255, 140).cgColor
-        let g = UIImageView(image: app.kit.img("giot")); g.contentMode = .scaleAspectFit; CaiDat.co(g, dp(18), dp(18))
-        let l = Ui.text(17, bold: true, color: mau, "\(n)"); l.numberOfLines = 1
-        l.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let h = UIStackView(arrangedSubviews: [g, l]); h.axis = .horizontal; h.alignment = .center; h.spacing = dp(4)
-        o.addSubview(h); h.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([h.leadingAnchor.constraint(equalTo: o.leadingAnchor, constant: dp(8)), h.trailingAnchor.constraint(equalTo: o.trailingAnchor, constant: -dp(10)),
-                                     h.centerYAnchor.constraint(equalTo: o.centerYAnchor), o.heightAnchor.constraint(equalToConstant: dp(28))])
-        o.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return o
-    }
-
-    /** Giá hạt sương (giọt + số) đặt cuối một nút. */
-    private static func gia(_ app: AppHost, _ n: Int, mau: UIColor) -> UIView {
-        let g = UIImageView(image: app.kit.img("giot")); g.contentMode = .scaleAspectFit; CaiDat.co(g, dp(22), dp(22))
-        let l = Ui.text(18, bold: true, color: mau, "\(n)"); l.numberOfLines = 1
-        l.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let h = UIStackView(arrangedSubviews: [g, l]); h.axis = .horizontal; h.alignment = .center; h.spacing = dp(2)
-        return h
+        Ui.nut(label, chinh: chinh, on: on)
     }
 
     /** Chữ có đoạn <b>…</b> (chuỗi "thieu" của chu.json): phần trong thẻ b in đậm. */
@@ -529,6 +504,7 @@ private final class TheThang: UIView {
         self.realm = realm
         super.init(frame: .zero)
         isOpaque = false; backgroundColor = .clear; contentMode = .redraw; clipsToBounds = false
+        layer.shadowColor = UIColor(hex: "#03051b").cgColor; layer.shadowOpacity = 0.5; layer.shadowRadius = 14; layer.shadowOffset = CGSize(width: 0, height: 10)
         accessibilityIdentifier = "thang"
         stack.axis = .vertical; stack.alignment = .fill
         addSubview(stack); CaiDat.ghim(stack, self, dp(22), dp(18), dp(22), dp(20))
@@ -538,16 +514,14 @@ private final class TheThang: UIView {
         super.didMoveToWindow()
         if window != nil && !daVao { daVao = true; vao?() }
     }
+    override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(28)).cgPath }
+    /** Bản 21/12: bỏ viền vàng chuyển màu và hai vòng trong; chỉ còn viền 1 #ffda8bb8 và bóng 0 10 28 #03051b80 (đặt ở init). */
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let R = dp(28), bw = dp(2)
-        var r = bounds
-        c.saveGState(); UIBezierPath(roundedRect: r, cornerRadius: R).addClip()
-        c.drawLinearGradient(Cards.gradient([UIColor(hex: "#fff4bb"), UIColor(hex: "#df9f51"), Cards.mau(realm, 3), UIColor(hex: "#b36935"), UIColor(hex: "#ffcf75")], [0, 0.16, 0.42, 0.85, 1]),
-                             start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: [])
-        c.restoreGState()
-        r = r.insetBy(dx: bw, dy: bw)
-        c.saveGState(); UIBezierPath(roundedRect: r, cornerRadius: R - bw).addClip()
+        let R = dp(28)
+        let r = bounds
+        let vien = UIBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerRadius: R)
+        c.saveGState(); vien.addClip()
         c.drawLinearGradient(Cards.gradient([Cards.mau(realm, 1), Cards.mau(realm, 2)]), start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.minY + r.height / 0.9),
                              options: [.drawsAfterEndLocation])
         // radial-gradient(ellipse 63% 47% at 50% 8%, --high, transparent 98%)
@@ -556,13 +530,9 @@ private final class TheThang: UIView {
         c.drawRadialGradient(Cards.gradient([Cards.mau(realm, 0), Cards.mau(realm, 0).withAlphaComponent(0)], [0, 0.98]),
                              startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
         c.restoreGState()
-        // bóng trong đáy: inset 0 -8px 14px #090a295e
-        c.drawLinearGradient(Cards.gradient([UIColor.clear, UIColor(hex: "#5E090A29")]), start: CGPoint(x: 0, y: r.maxY - dp(22)), end: CGPoint(x: 0, y: r.maxY), options: [])
+        Card.anhTrong(c, r)
         c.restoreGState()
-        var q = r.insetBy(dx: dp(1.5), dy: dp(1.5))
-        let p1 = UIBezierPath(roundedRect: q, cornerRadius: R - bw - dp(1.5)); p1.lineWidth = dp(3); Cards.mau(realm, 5).setStroke(); p1.stroke()
-        q = q.insetBy(dx: dp(2), dy: dp(2))
-        let p2 = UIBezierPath(roundedRect: q, cornerRadius: R - bw - dp(3.5)); p2.lineWidth = dp(1); Cards.mau(realm, 3).withAlphaComponent(140 / 255).setStroke(); p2.stroke()
+        vien.lineWidth = 1; UIColor(hex: "#B8FFDA8B").setStroke(); vien.stroke()
     }
 }
 
@@ -574,10 +544,11 @@ private final class NutPhu: UIControl {
         self.realm = realm; self.on = on
         super.init(frame: .zero)
         isOpaque = false; backgroundColor = .clear; contentMode = .redraw
+        layer.shadowColor = UIColor(hex: "#05081c").cgColor; layer.shadowOpacity = 0.33; layer.shadowRadius = 4; layer.shadowOffset = CGSize(width: 0, height: 5)
         let h = UIStackView(); h.axis = .horizontal; h.alignment = .center; h.spacing = dp(6); h.isUserInteractionEnabled = false
         if let im = icon {
             let iv = UIImageView(image: im); iv.contentMode = .scaleAspectFit
-            CaiDat.co(iv, dp(t == nil ? 26 : 22), dp(t == nil ? 26 : 22)); h.addArrangedSubview(iv)
+            CaiDat.co(iv, dp(t == nil ? 30 : 22), dp(t == nil ? 30 : 22)); h.addArrangedSubview(iv)
         }
         if let t = t {
             let l = Ui.text(17.1, bold: true, color: UIColor(255, 237, 192), center: true, t)
@@ -596,19 +567,27 @@ private final class NutPhu: UIControl {
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func bam() { on() }
-    override var isHighlighted: Bool { didSet { transform = isHighlighted ? CGAffineTransform(translationX: 0, y: dp(2)).scaledBy(x: 0.98, y: 0.98) : .identity } }
+    override var isHighlighted: Bool {
+        didSet {
+            if isHighlighted == oldValue { return }
+            transform = isHighlighted ? CGAffineTransform(translationX: 0, y: 2).scaledBy(x: 0.99, y: 0.99) : .identity
+            layer.shadowOpacity = isHighlighted ? 0 : 0.33; setNeedsDisplay()
+        }
+    }
+    override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(15)).cgPath }
+    /** Bản 21/12: viền trong suốt, gờ --ink lệch 3 (nhấn: 1), ánh trong 0 3 5 #fffde24d, bóng 0 5 8 #05081c55; bo 15. */
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let r = dp(18), go = dp(4)
-        var q = bounds; q.origin.y += go; q.size.height -= go
-        Cards.mau(realm, 5).setFill(); UIBezierPath(roundedRect: q, cornerRadius: r).fill()
-        q = bounds; q.size.height -= go
-        let p = UIBezierPath(roundedRect: q.insetBy(dx: dp(0.75), dy: dp(0.75)), cornerRadius: r)
+        let r = dp(15), go: CGFloat = 3
+        var q = bounds; q.size.height -= go
+        Cards.mau(realm, 5).setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: isHighlighted ? 1 : go), cornerRadius: r).fill()
+        let p = UIBezierPath(roundedRect: q, cornerRadius: r)
         c.saveGState(); p.addClip()
         let m7 = Cards.mau(realm, 7), m8 = Cards.mau(realm, 8)
-        c.drawLinearGradient(Cards.gradient([Cards.mau(realm, 6), m7, Cards.pha(m7, m8, 0.5), m8]), start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.maxY), options: [])
+        c.drawLinearGradient(Cards.gradient([Cards.mau(realm, 6), m7, m8], [0, 0.65, 1]), start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.maxY), options: [])
+        let a = Cards.gradient([UIColor(hex: isHighlighted ? "#38241120" : "#4DFFFDE2"), UIColor(hex: isHighlighted ? "#00241120" : "#00FFFDE2")])
+        c.drawLinearGradient(a, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.minY + 6), options: [])
         c.restoreGState()
-        p.lineWidth = dp(1.5); Cards.mau(realm, 4).setStroke(); p.stroke()
     }
 }
 

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="512" height="512"><defs><linearGradient id="gpPearl" x2=".18" y2="1"><stop stop-color="#fff"/><stop offset=".56" stop-color="#f7fcff"/><stop offset="1" stop-color="#b5c9ee"/></linearGradient><linearGradient id="gpGold" x2=".15" y2="1"><stop stop-color="#fff2a7"/><stop offset=".55" stop-color="#ffc65a"/><stop offset="1" stop-color="#ec862b"/></linearGradient><linearGradient id="gpLake" x2=".18" y2="1"><stop stop-color="#9cf9ff"/><stop offset=".6" stop-color="#48bcef"/><stop offset="1" stop-color="#4070bb"/></linearGradient></defs><g fill="url(#gpPearl)" stroke="#62361f" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><g>
+    <path d="M9 2H20L27 9V26Q27 30 23 30H9Q5 30 5 26V6Q5 2 9 2Z"/>
+    <path d="M19.5 2V8Q19.5 10 22 10H27" fill="url(#gpGold)"/>
+    <path d="M10 14H22M10 18.5H22M10 23H17" stroke="#6b7094" stroke-width="2.1"/>
+   </g>
+   </g></svg>
