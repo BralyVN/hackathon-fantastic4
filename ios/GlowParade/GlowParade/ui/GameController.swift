@@ -1,0 +1,523 @@
+// Bộ điều khiển chính (MainActivity của bản Android): màn chơi, thanh trên / dưới, lớp phủ (khu vườn), bảng giữa màn hình,
+// cài đặt âm thanh / rung / thông báo, vào màn, thắng, hết đốm sáng, đổi gợi ý.
+import UIKit
+import UserNotifications
+
+final class GameController: UIViewController, AppHost, GameHost {
+    let kit: Kit
+    let sfx = Sfx()
+    let levels: [LevelData]
+    let progress: Progress
+    var current: Int { game?.li ?? 0 }
+
+    private var game: GameView!
+    private var hudV: Hud!
+    private let overlay = UIView()
+    private let cardHost = UIView()
+    private var thangThe = false
+    /** Có quyền gửi thông báo (đọc lại mỗi lần app ra trước). */
+    private var tbQuyen = false
+    private var batDau = false
+
+    init() {
+        Chu.initOnce()
+        // chưa chọn ngôn ngữ: theo ngôn ngữ của máy nếu game có, không thì tiếng Anh
+        if !Chu.daChon, let m = Locale.preferredLanguages.first.map({ String($0.prefix(2)) }), Chu.ngus.contains(where: { $0.0 == m }) { Chu.chon(m) }
+        kit = Kit(); Ui.kit = kit
+        levels = loadLevels()
+        progress = Progress(levels)
+        super.init(nibName: nil, bundle: nil)
+        sfx.on = Prefs.bool("snd", true); sfx.nhacOn = Prefs.bool("nhac", true); Rung.on = Prefs.bool("rung", true)
+        #if DEBUG
+        // bản chạy thử (Debug): mỗi lần mở app đều tắt nhạc nền và tiếng hiệu ứng; nút loa vẫn bật lại được trong lúc chơi
+        sfx.on = false; sfx.nhacOn = false
+        #endif
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .bottom }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Ui.NIGHT
+        Dp.update(UIScreen.main.bounds.size)
+
+        game = GameView(kit: kit, sfx: sfx)
+        game.levels = levels; game.progress = progress; game.host = self
+        view.addSubview(game)
+
+        hudV = Hud()
+        hudV.onBack = { [weak self] in self?.veLui() }
+        hudV.onSound = { [weak self] in self?.doiAm() }
+        hudV.onUndo = { [weak self] in self?.game.lui() }
+        hudV.onReset = { [weak self] in self?.hoiLai(true) { self?.game.restart() } }
+        hudV.onHint = { [weak self] in self?.game.bamGoiY() }
+        hudV.onHelp = { [weak self] in self?.moLuat() }
+        hudV.setSound(sfx.amBat)
+        view.addSubview(hudV.top); view.addSubview(hudV.bottom); view.addSubview(hudV.baoV); view.addSubview(hudV.khenV)
+
+        overlay.isHidden = true; overlay.backgroundColor = Ui.NIGHT
+        view.addSubview(overlay)
+        cardHost.isHidden = true
+        view.addSubview(cardHost)
+
+        #if DEBUG
+        // bản thử: xcrun simctl launch <máy> com.braly.hackathon.fireflymaze -thuThang 5 → coi như đã thắng 5 màn đầu (3 sao) để vào thẳng khu vườn
+        let tt = UserDefaults.standard.integer(forKey: "thuThang")
+        if tt > 0 {
+            var them = 0
+            for i in 0..<min(tt, levels.count) where progress.stars(i) == 0 { progress.setStars(i, 3); them += Progress.THUONG[3] }
+            // hạt sương như vừa thắng lần đầu các màn đó (để thử đoạn lần đầu ra vườn: giọt bay về bộ đếm lớn)
+            if them > 0 { progress.vi.put("s", progress.suong + them); progress.save() }
+        }
+        #endif
+        var thapThu: WinInfo? = nil
+        #if DEBUG
+        // bản thử: -thuVuon 9 → coi như vừa thắng Màn 9 lần đầu với 3 sao (các màn trước cũng thắng, đã qua phần giới thiệu vườn),
+        // mở vườn diễn cảnh lên đèn: đàn bay từ cửa nhà tới đèn, đèn sáng, 4 bông hoa nở
+        let tv = min(UserDefaults.standard.integer(forKey: "thuVuon"), levels.count)
+        if tv > 0 {
+            for i in 0..<tv where progress.stars(i) == 0 { progress.setStars(i, 3) }
+            if progress.vi.optInt("vv") < 2 { progress.vi.put("vv", 2); progress.save() }
+            thapThu = WinInfo(i: tv - 1, stars: 3, moi: true, hoa: true, reward: Reward(n: 0, vung: 0, lai: false))
+        }
+        #endif
+        // bản thử: -man 25 → mở thẳng Màn 25, bỏ qua khu vườn (như ?man= của bản web), không đổi tiến độ đã lưu
+        var man = 0
+        #if DEBUG
+        man = min(max(UserDefaults.standard.integer(forKey: "man"), 0), levels.count)
+        #endif
+        // vào màn đang dở (hoặc màn mới nhất đã mở); đã biết khu vườn thì mở vườn trước
+        let li = man > 0 ? man - 1 : min(Prefs.int("li", 0), progress.unlocked())
+        game.load(li)
+        let moVuon = man == 0 && progress.soThang() >= 5
+        // màn tải khi mở app; bản thử mở thẳng một màn (-man, -thuLop, -xemThang, -chup, -thuThang) thì bỏ qua như ?man= của web
+        var coTai = true
+        #if DEBUG
+        let dd = UserDefaults.standard
+        if man > 0 || ["thuLop", "xemThang", "chup", "thuThang", "thuVuon"].contains(where: { dd.object(forKey: $0) != nil }) { coTai = false }
+        if dd.bool(forKey: "lapTai") || dd.double(forKey: "dungTai") > 0 { coTai = true }
+        #endif
+        // có màn tải: khu vườn (lần dựng đầu ~0,47 s trên iPhone XS) mở sau khung đầu của màn tải, ở dưới nó
+        if coTai { moManTai(sau: moVuon ? { [weak self] in self?.openGarden(thap: nil) } : nil) }
+        else if moVuon { openGarden(thap: thapThu) }
+        // vào thẳng một màn có luật mới (bản thử -man) thì báo luật như web
+        if !moVuon && !coTai { after(0.3) { [weak self] in self?.luatMoi(li) } }
+        #if DEBUG
+        // bản thử: -man 25 -xemThang 3 → mở Màn 25 rồi hiện ngay thẻ thắng 3 sao kèm cảnh rạng đông, không ghi tiến độ, không cộng hạt sương
+        let xt = UserDefaults.standard.integer(forKey: "xemThang")
+        if xt > 0 {
+            after(1.2) { [weak self] in
+                guard let self = self else { return }
+                let i = self.game.li
+                self.showCard(Cards.thang(app: self, li: i, stars: min(3, xt), reward: Reward(n: Progress.THUONG[min(3, xt)], vung: 0, lai: false),
+                                          choiLai: { [weak self] in self?.playLevel(i) }, veNha: { [weak self] in self?.openGarden(thap: nil) }))
+                self.datCanhThang(min(3, xt))
+            }
+        }
+        // bản thử: -moGT 1 → 1 giây sau mở thẳng trang 1 của phần giới thiệu (-moGT 0: trang chọn ngôn ngữ); thêm -gtThap 1 thì trang 2 tự chạm hai đèn
+        if UserDefaults.standard.object(forKey: "moGT") != nil {
+            let n = UserDefaults.standard.integer(forKey: "moGT")
+            after(1.0) { [weak self] in self?.moGioiThieu(n <= 0 ? -1 : min(4, n)) }
+        }
+        // bản thử: -moCD 1 → 1,2 giây sau mở bảng Cài đặt (thử hàng Ngôn ngữ, Xem lại phần giới thiệu)
+        if UserDefaults.standard.bool(forKey: "moCD") { after(1.2) { [weak self] in if let s = self { CaiDat.mo(s) } } }
+        // bản thử so màu: -chup 5 → sau 5 giây app tự chụp đúng điểm ảnh nó vẽ (sRGB 8 bit) vào Documents/chup.png,
+        // để so máy thật với máy ảo cùng cỡ màn hình mà không qua màn hình (True Tone, Night Shift, độ sáng)
+        let ch = UserDefaults.standard.double(forKey: "chup")
+        if ch > 0 {
+            after(ch) { [weak self] in
+                guard let w = self?.view.window else { return }
+                let f = UIGraphicsImageRendererFormat(); f.scale = w.screen.scale; f.preferredRange = .standard
+                let img = UIGraphicsImageRenderer(bounds: w.bounds, format: f).image { _ in _ = w.drawHierarchy(in: w.bounds, afterScreenUpdates: false) }
+                if let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first { try? img.pngData()?.write(to: d.appendingPathComponent("chup.png")) }
+            }
+        }
+        #endif
+        if sfx.nhacOn { sfx.startMusic() }
+        docQuyen()
+        batDau = true
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let b = view.bounds, s = view.safeAreaInsets
+        game.frame = b
+        let tc = TopBar.cao, bc = BottomBar.cao
+        hudV.top.frame = CGRect(x: s.left, y: s.top, width: b.width - s.left - s.right, height: tc)
+        hudV.bottom.frame = CGRect(x: s.left, y: b.height - max(s.bottom, dp(8)) - bc, width: b.width - s.left - s.right, height: bc)
+        let pt = s.top + tc, pb = b.height - hudV.bottom.frame.minY
+        if game.padTop != pt || game.padBottom != pb { game.padTop = pt; game.padBottom = pb; game.layoutBoard() }
+        let bw = b.width - dp(40)
+        let bs = hudV.baoV.sizeThatFits(CGSize(width: bw, height: 400))
+        let w = min(bs.width, bw)
+        hudV.baoV.frame = CGRect(x: (b.width - w) / 2, y: hudV.bottom.frame.minY - dp(8) - bs.height, width: w, height: bs.height)
+        overlay.frame = b
+        cardHost.frame = b
+    }
+
+    // ---------- vòng đời ----------
+    func vaoNen() {
+        game?.pause(); sfx.pauseMusic()
+        if progress.vi.optInt("tb") == 1 && tbQuyen && !chuaVuon() { Nhac.lenLich(progress, levels.count) }
+    }
+    func raNen() {
+        guard batDau else { return }
+        if overlay.isHidden && !game.isHidden && manTai == nil { game.resume() }
+        if sfx.nhacOn { sfx.startMusic() }
+        Nhac.huy()
+        docQuyen()
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        // bàn chơi đứng yên dưới màn tải, chạy khi màn tải xong
+        super.viewDidAppear(animated); if overlay.isHidden && !game.isHidden && manTai == nil { game.resume() } }
+
+    private func docQuyen() {
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            let ok = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
+            DispatchQueue.main.async { self.tbQuyen = ok }
+        }
+    }
+
+    /** Chưa ra khu vườn lần nào (chưa thắng đủ 5 màn dạy luật). */
+    private func chuaVuon() -> Bool { !(progress.vi.has("vv") || progress.moHet || (5..<levels.count).contains { progress.stars($0) > 0 }) }
+
+    // ---------- AppHost ----------
+    func haptic(_ style: String) { Rung.buzz(style) }
+
+    func playLevel(_ i: Int) {
+        showOverlay(nil); showCard(nil)
+        let n = i.clamped(0, levels.count - 1)
+        Prefs.set("li", n)
+        game.load(n)
+        after(0.05) { [weak self] in self?.luatMoi(n) }
+    }
+
+    /** Thẻ luật mới khi vào màn có luật đó (TheLuat, mỗi luật một lần). */
+    private func luatMoi(_ li: Int) {
+        guard overlay.isHidden, cardHost.isHidden, game.li == li, let k = TheLuat.can(li) else { return }
+        showCard(TheLuat.the(k) { [weak self] in self?.showCard(nil) })
+    }
+
+    func openGarden(thap: WinInfo?) {
+        showCard(nil)
+        showOverlay(GardenScreen(app: self, thap: thap, moCaiDat: { [weak self] in if let s = self { CaiDat.mo(s) } }))
+        // đã qua phần giới thiệu vườn: mời bật lời nhắc (tối đa 2 lần)
+        if progress.vi.optInt("vv") >= 2 { after(thap != nil ? 5 : 1.5) { [weak self] in self?.moiNhac(0) } }
+    }
+
+    func showOverlay(_ v: UIView?) {
+        overlay.subviews.forEach { $0.removeFromSuperview() }
+        guard let v = v else { overlay.isHidden = true; game.resume(); hud(); return }
+        v.frame = overlay.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.addSubview(v); overlay.isHidden = false
+        view.bringSubviewToFront(overlay); view.bringSubviewToFront(cardHost)
+        game.pause()
+    }
+
+    func showCard(_ v: UIView?) {
+        cardHost.subviews.forEach { $0.removeFromSuperview() }
+        guard let v = v else { cardHost.isHidden = true; thangThe = false; return }
+        let W = view.bounds.width
+        thangThe = v.accessibilityIdentifier == "thang"
+        // mọi bảng nằm giữa, rộng tối đa 346, nền tối đều; thẻ thắng nằm dưới, rộng tối đa 400, nền mờ hơn để thấy cảnh đàn bay
+        cardHost.backgroundColor = thangThe ? UIColor(8, 12, 30, 150) : UIColor(hex: "#B8060922")
+        v.translatesAutoresizingMaskIntoConstraints = false
+        cardHost.addSubview(v)
+        let s = view.safeAreaInsets
+        if thangThe {
+            NSLayoutConstraint.activate([v.widthAnchor.constraint(equalToConstant: min(dp(420), W) - dp(20)), v.centerXAnchor.constraint(equalTo: cardHost.centerXAnchor),
+                                         v.bottomAnchor.constraint(equalTo: cardHost.bottomAnchor, constant: -max(s.bottom, dp(12)) - dp(4))])
+        } else {
+            NSLayoutConstraint.activate([v.widthAnchor.constraint(equalToConstant: min(dp(346), W - dp(28))), v.centerXAnchor.constraint(equalTo: cardHost.centerXAnchor),
+                                         v.centerYAnchor.constraint(equalTo: cardHost.centerYAnchor),
+                                         v.topAnchor.constraint(greaterThanOrEqualTo: cardHost.topAnchor, constant: s.top + dp(8))])
+        }
+        cardHost.isHidden = false
+        view.bringSubviewToFront(cardHost); view.bringSubviewToFront(hudV.baoV)
+        v.alpha = 0; v.transform = CGAffineTransform(translationX: 0, y: dp(thangThe ? 40 : 16))
+        UIView.animate(withDuration: 0.3) { v.alpha = 1; v.transform = .identity }
+    }
+
+    func refreshTexts() {
+        hudV.refreshTexts(); hudV.setSound(sfx.amBat); hud()
+        // bảng Cài đặt đang mở thì đọc lại công tắc (vd: iOS vừa trả lời xin quyền thông báo)
+        func tim(_ v: UIView) -> BangCaiDat? { if let b = v as? BangCaiDat { return b }; for s in v.subviews { if let b = tim(s) { return b } }; return nil }
+        tim(cardHost)?.docLai()
+    }
+
+    func caiDat(_ k: String) -> Bool {
+        switch k {
+        case "nhac": return sfx.nhacOn
+        case "hieu": return sfx.on
+        case "rung": return Rung.on
+        case "tb": return progress.vi.optInt("tb") == 1 && tbQuyen
+        case "mohet": return progress.moHet
+        default: return false
+        }
+    }
+
+    func doiCaiDat(_ k: String, _ bat: Bool) {
+        switch k {
+        case "nhac": sfx.nhacOn = bat; Prefs.set("nhac", bat); if bat { sfx.startMusic() } else { sfx.pauseMusic() }
+        case "hieu": sfx.on = bat; Prefs.set("snd", bat)
+        case "rung": Rung.on = bat; Prefs.set("rung", bat)
+        case "tb": if bat { batNhac(tuCaiDat: true) } else { progress.vi.put("tb", 0); progress.save(); Nhac.huy() }
+        case "mohet": progress.moHet = bat; refreshTexts()
+        default: break
+        }
+        hudV.setSound(sfx.amBat)
+    }
+
+    func dangOVuon() -> Bool { !overlay.isHidden && overlay.subviews.first is GardenScreen }
+
+    /** Cảnh chọn ngôn ngữ / giới thiệu (openLights của web): đóng bảng đang mở, dừng bàn chơi; xong thì đổi chữ nếu đã đổi ngôn ngữ và về đúng chỗ cũ. */
+    func moGioiThieu(_ trang: Int) {
+        showCard(nil)
+        let ngu0 = Chu.ngu
+        let v = GioiThieu(kit: kit, sfx: sfx, trang: trang)
+        v.coAm = { [weak self] in self?.sfx.amBat ?? true }
+        v.doiAm = { [weak self] in guard let s = self else { return true }; s.doiAm(); return s.sfx.amBat }
+        v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.layer.zPosition = 900
+        game.pause()
+        // khu vườn nằm dưới thì ẩn đi cho đỡ tốn khung hình
+        let vuon = overlay.subviews.first
+        vuon?.isHidden = true
+        v.xong = { [weak self] in
+            guard let self = self else { return }
+            vuon?.isHidden = false
+            if Chu.ngu != ngu0 { self.refreshTexts(); if self.dangOVuon() { self.openGarden(thap: nil) } }
+            if self.overlay.isHidden && self.cardHost.isHidden { self.game.resume() }
+        }
+        view.addSubview(v)
+    }
+
+    /** Nút loa: đang có tiếng (nhạc hoặc hiệu ứng) thì tắt cả hai, đang im thì bật cả hai. */
+    private func doiAm() {
+        let bat = !sfx.amBat
+        sfx.on = bat; sfx.nhacOn = bat
+        Prefs.set("snd", bat); Prefs.set("nhac", bat)
+        hudV.setSound(bat)
+        if bat { sfx.startMusic() } else { sfx.pauseMusic() }
+    }
+
+    // ---------- thông báo nhắc chơi ----------
+    /** Bật lời nhắc: xin quyền của iOS; đã từ chối hẳn (hệ thống không hỏi nữa) thì mở trang Cài đặt của app. */
+    private func batNhac(tuCaiDat: Bool) {
+        progress.vi.put("tb", 1); progress.save()
+        let c = UNUserNotificationCenter.current()
+        c.getNotificationSettings { s in
+            DispatchQueue.main.async {
+                switch s.authorizationStatus {
+                case .authorized, .provisional, .ephemeral: self.tbQuyen = true; self.refreshTexts()
+                case .denied:
+                    self.tbQuyen = false
+                    if tuCaiDat, let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                default:
+                    c.requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in
+                        DispatchQueue.main.async {
+                            self.tbQuyen = ok
+                            if !ok { self.progress.vi.put("tb", 0); self.progress.vi.put("tbh", 2); self.progress.save() }
+                            self.refreshTexts()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Thẻ mời bật lời nhắc: tối đa 2 lần (lần đầu ra vườn, rồi sau khi thắng màn 15). Đang có thẻ khác thì đợi. */
+    private func moiNhac(_ lan: Int) {
+        let v = progress.vi, hoi = v.optInt("tbh")
+        if v.optInt("tb") == 1 || hoi >= 2 || hoi == 1 && progress.stars(14) == 0 { return }
+        if !cardHost.isHidden { if lan < 15 { after(2) { [weak self] in self?.moiNhac(lan + 1) } }; return }
+        v.put("tbh", hoi + 1); progress.save()
+        showCard(Cards.moiNhac(app: self, bat: { [weak self] in self?.showCard(nil); self?.batNhac(tuCaiDat: false) }, sau: { [weak self] in self?.showCard(nil) }))
+    }
+
+    // ---------- màn tải ----------
+    private var manTai: ManTai?
+    /** Màn tải 2,48 s; 0,28 s trước khi hết thì lớp phủ ấm (ToaNang) loang từ cửa nhà trong cảnh, che kín rồi mở ra trên màn chơi. */
+    private func moManTai(sau: (() -> Void)?) {
+        let v = ManTai(kit: Ui.kit)
+        v.daHien = sau
+        v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.layer.zPosition = 999
+        v.tieng = { [weak self] k, r, g in self?.sfx.play(k, rate: r, vol: 0.9 * g) }
+        v.phuAm = { [weak self] c in
+            guard let self = self else { return }
+            let o = ToaNang(frame: self.view.bounds, cua: c, gioi: Theme.so(self.game.li))
+            o.layer.zPosition = 1000
+            self.view.addSubview(o); o.chay()
+        }
+        v.xong = { [weak self, weak v] in
+            v?.removeFromSuperview()
+            guard let self = self else { return }
+            self.manTai = nil
+            if self.overlay.isHidden && !self.game.isHidden { self.game.resume(); self.luatMoi(self.game.li) }
+        }
+        view.addSubview(v); manTai = v
+    }
+
+    // ---------- GameHost ----------
+    func hud() { hudV?.update(game, chuaVuon: chuaVuon(), progress: progress); hudV?.top.chamDo(BangLuat.coMoi(self)) }
+    /** Nút "?" (F20, Intro.helpCard(tuMan = true) của bản Android): bảng Luật chơi chỉ có thẻ vuốt và nút Xong. */
+    func moLuat() {
+        sfx.play("go", vol: 0.6)
+        showCard(BangLuat.bang(self, co: game.coTrongMan(), daXem: { [weak self] in self?.hud() }) { [weak self] in self?.showCard(nil) })
+    }
+    func say(_ text: String?, warn: Bool) { hudV?.say(text, warn: warn) }
+    func bao(_ text: String) { hudV.bao(text, 2.6) }
+    func coThe() -> Bool { !cardHost.isHidden || !overlay.isHidden }
+    /** Chữ khen nằm dưới thanh lượt, cách một khoảng 23–36 điểm (3,2% chiều cao sân) như positionPraise8 của web. */
+    func khen(_ text: String, theo: Bool) {
+        guard !text.isEmpty else { return }
+        let top = hudV.top, sanCao = hudV.bottom.frame.minY - top.frame.maxY
+        let y = top.frame.minY + top.luot.frame.maxY + max(23, min(36, sanCao * 0.032))
+        hudV.khen(text, theo: theo, giua: view.bounds.midX, y: y, rong: view.bounds.width)
+    }
+    /** Chấm lượt 15 điểm rời ô vừa dùng trên thanh lượt, vòng ra một bên rồi lao vào đèn vừa chạm trong 0,34 s, nhỏ và mờ dần (domBay của web). */
+    /** Màn dạy: chạm dồn khi chưa tới lượt chạm thì đồng hồ cát hiện giữa màn, lật qua lật lại rồi mờ đi trong 1,3 s (#dongho của web). */
+    func dongHo() {
+        guard let img = Ui.kit.img("dongho") else { return }
+        let h: CGFloat = 112, w = h * img.size.width / max(1, img.size.height)
+        let v = CALayer(); v.contents = img.cgImage; v.contentsGravity = .resizeAspect
+        v.bounds = CGRect(x: 0, y: 0, width: w, height: h); v.position = CGPoint(x: view.bounds.midX, y: view.bounds.height * 0.46); v.zPosition = 900
+        v.shadowColor = UIColor.black.cgColor; v.shadowOpacity = 0.7; v.shadowRadius = 9; v.shadowOffset = CGSize(width: 0, height: 6)
+        v.opacity = 0
+        view.layer.addSublayer(v)
+        let e = CAMediaTimingFunction(name: .default)   // ease của CSS
+        let r = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        r.values = [0, 0, CGFloat.pi, CGFloat.pi, 0, CGFloat.pi]; r.keyTimes = [0, 0.18, 0.45, 0.6, 0.75, 1]
+        let k = CAKeyframeAnimation(keyPath: "transform.scale")
+        k.values = [0.5, 1, 1, 1, 1, 1]; k.keyTimes = r.keyTimes
+        let o = CAKeyframeAnimation(keyPath: "opacity")
+        o.values = [0, 1, 1, 0]; o.keyTimes = [0, 0.18, 0.75, 1]
+        for a in [r, k] { a.timingFunctions = Array(repeating: e, count: 5) }
+        o.timingFunctions = Array(repeating: e, count: 3)
+        let g = CAAnimationGroup(); g.animations = [r, k, o]; g.duration = UIAccessibility.isReduceMotionEnabled ? 0.9 : 1.3
+        if UIAccessibility.isReduceMotionEnabled { g.animations = [o] }
+        v.add(g, forKey: "dongho")
+        DispatchQueue.main.asyncAfter(deadline: .now() + g.duration + 0.05) { v.removeFromSuperlayer() }
+    }
+
+    func domBay(_ toi: CGPoint) {
+        guard let hudV = hudV else { return }
+        let luot = hudV.top.luot, i = game.sparks
+        guard !luot.isHidden, i >= 0, i < luot.tamO.count else { return }
+        let a = luot.convert(luot.tamO[i], to: view), b = game.convert(toi, to: view)
+        let dx = b.x - a.x, dy = b.y - a.y, r = dp(7.5)
+        let v = CALayer(); v.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r); v.position = a; v.zPosition = 900
+        v.shadowColor = UIColor(255, 196, 84).cgColor; v.shadowOpacity = 0.55; v.shadowRadius = dp(6); v.shadowOffset = .zero
+        v.shadowPath = UIBezierPath(ovalIn: v.bounds.insetBy(dx: -dp(3), dy: -dp(3))).cgPath
+        let q = CAGradientLayer(); q.type = .radial; q.frame = v.bounds; q.cornerRadius = r; q.masksToBounds = true
+        q.colors = ["#FFFBE6", "#FFFBE6", "#FFD766", "#F4A93A"].map { UIColor(hex: $0).cgColor }; q.locations = [0, 0.26, 0.52, 1]
+        q.startPoint = CGPoint(x: 0.5, y: 0.5); q.endPoint = CGPoint(x: 1, y: 1)
+        v.addSublayer(q)
+        view.layer.addSublayer(v)
+        let p = CAKeyframeAnimation(keyPath: "position")
+        p.values = [a, CGPoint(x: a.x + dx * 0.35 + (dx > 0 ? -dp(26) : dp(26)), y: a.y + dy * 0.55), b].map { NSValue(cgPoint: $0) }
+        let k = CAKeyframeAnimation(keyPath: "transform.scale"); k.values = [1.25, 1.1, 0.5]
+        let o = CAKeyframeAnimation(keyPath: "opacity"); o.values = [1, 1, 0.5]
+        for x in [p, k, o] { x.keyTimes = [0, 0.5, 1] }
+        let gr = CAAnimationGroup(); gr.animations = [p, k, o]; gr.duration = 0.34
+        gr.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.7, 1)
+        gr.fillMode = .forwards; gr.isRemovedOnCompletion = false
+        v.position = b; v.opacity = 0.5
+        v.add(gr, forKey: "bay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { v.removeFromSuperlayer() }
+    }
+    /** Lớp sáng ấm từ cửa nhà phủ kín màn hình ngay trước thẻ thắng, rồi mở ra trên thẻ (cua: theo toạ độ bàn chơi). */
+    func nangVao(_ cua: CGPoint) {
+        let v = ToaNang(frame: view.bounds, cua: game.convert(cua, to: view), gioi: Theme.so(game.li))
+        v.layer.zPosition = 1000
+        view.addSubview(v); v.chay()
+    }
+
+    func won(_ stars: Int) {
+        hudV.tatBaoNgay()
+        let i = game.li
+        let cu = progress.stars(i)
+        let r = progress.thuongMan(i, stars)
+        progress.xoaPhu(i)
+        let thap = WinInfo(i: i, stars: stars, moi: cu == 0, hoa: stars >= 3 && cu < 3, reward: r)
+        hud()
+        // thắng màn cuối: thẻ "Sắp ra mắt" thay cho thẻ thắng
+        if i >= levels.count - 1 {
+            showCard(Cards.sapRaMat(app: self, n: levels.count, coQuyen: tbQuyen, veVuon: { [weak self] in self?.openGarden(thap: thap) }))
+            sfx.play("chuong")
+            return
+        }
+        let cv = chuaVuon()
+        // 5 màn dạy luật: xong màn 5 lần đầu thì nút chính đưa ra khu vườn
+        let tiep: () -> Void = i == 4 && cv ? { [weak self] in self?.openGarden(thap: thap) } : { [weak self] in self?.playLevel(i + 1) }
+        showCard(Cards.thang(app: self, li: i, stars: stars, reward: r,
+                             choiLai: { [weak self] in self?.playLevel(i) },
+                             veNha: { [weak self] in self?.openGarden(thap: thap) },
+                             tiep: tiep, moi: thap.moi))
+        datCanhThang(stars)
+    }
+
+    /** Cảnh rạng đông của bản web phía sau thẻ thắng: trời theo thế giới, quạt tia, đàn đom đóm bay vòng quanh nhà. */
+    private func datCanhThang(_ stars: Int) {
+        guard thangThe, let the = cardHost.subviews.last else { return }
+        let mau = game.S.s.filter { $0.st != St.MERGED && $0.st != St.UNBORN }.map { $0.q }
+        let c = CanhThang(kit: kit, li: game.li, flies: mau, stars: stars, the: the)
+        c.frame = cardHost.bounds; c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cardHost.insertSubview(c, at: 0)
+        cardHost.backgroundColor = .clear
+        // cảnh che kín màn hình: tạm ẩn bàn chơi và hai thanh để máy không vẽ lại chúng mỗi khung hình
+        let an = [game as UIView, hudV.top, hudV.bottom].filter { !$0.isHidden }
+        an.forEach { $0.isHidden = true }
+        game.pause()
+        c.khiGo = { [weak self] in
+            an.forEach { $0.isHidden = false }
+            if let s = self, s.overlay.isHidden { s.game.resume() }
+        }
+        c.alpha = 0
+        UIView.animate(withDuration: 0.25) { c.alpha = 1 }
+    }
+
+    func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool) {
+        let i = game.li
+        // thẻ tự trừ hạt sương, trả gợi ý và đóng thẻ; ở đây chỉ vào lại màn
+        showCard(Cards.hetDom(app: self, mau: mau, thieu: thieu, tang: tang,
+            choiLai: { [weak self] in self?.playLevel(i) },
+            muaDom: { [weak self] in self?.game.choiLaiThem(Progress.THEM); self?.hud() }))
+    }
+
+    /** Hết gợi ý mà còn đường và đủ hạt sương: mời đổi 30 hạt lấy 1 gợi ý (thẻ tự trừ sương và cộng gợi ý). */
+    func doiGoiY() {
+        showCard(Cards.doiGoiY(app: self, doi: { [weak self] in self?.hud(); self?.game.hint() }))
+    }
+
+    // ---------- nút ← và hỏi lại ----------
+    /** Nút ←: đã biết khu vườn thì về vườn, chưa thì về màn trước. */
+    private func veLui() {
+        if !chuaVuon() { hoiLai(false) { [weak self] in self?.openGarden(thap: nil) } }
+        else if game.li > 0 { let i = game.li; hoiLai(false, nut: Chu.T("a_mantruoc")) { [weak self] in self?.playLevel(i - 1) } }
+    }
+
+    /** Đang chơi dở (đã chạm) thì hỏi lại trước khi bỏ ván. */
+    private func hoiLai(_ choiLai: Bool, nut: String? = nil, _ lam: @escaping () -> Void) {
+        if game.taps < 1 || game.over || game.isTutorial || coThe() { lam(); return }
+        showCard(Cards.hoiLai(app: self, choiLai: choiLai, nut: nut, co: lam))
+    }
+}
+
+/** Lời nhắc chơi (notify/Nhac.kt của bản Android, rút gọn): một thông báo tối hôm sau lúc 20:00, huỷ khi mở app. */
+enum Nhac {
+    static func lenLich(_ p: Progress, _ tong: Int) {
+        let c = UNUserNotificationCenter.current()
+        c.removeAllPendingNotificationRequests()
+        let n = UNMutableNotificationContent()
+        let man = min(p.unlocked() + 1, tong)
+        n.title = Chu.T("tb_ngay1_t", ["n": man]); n.body = Chu.T("tb_ngay1_b", ["n": man]); n.sound = .default
+        var d = Calendar.current.dateComponents([.year, .month, .day], from: Date().addingTimeInterval(86400))
+        d.hour = 20; d.minute = 0
+        c.add(UNNotificationRequest(identifier: "gp.nhac", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: d, repeats: false)))
+    }
+    static func huy() { UNUserNotificationCenter.current().removeAllPendingNotificationRequests(); UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+}
