@@ -147,7 +147,8 @@ final class GameController: UIViewController, AppHost, GameHost {
         let tc = TopBar.cao, bc = BottomBar.cao
         hudV.top.frame = CGRect(x: s.left, y: s.top, width: b.width - s.left - s.right, height: tc)
         hudV.bottom.frame = CGRect(x: s.left, y: b.height - max(s.bottom, dp(8)) - bc, width: b.width - s.left - s.right, height: bc)
-        let pt = s.top + tc, pb = b.height - hudV.bottom.frame.minY
+        // màn dạy không có thanh sao (Android: luot GONE nên thanh trên thấp lại), bàn chơi được rộng chỗ hơn
+        let pt = s.top + tc - (dayCu ? dp(52) : 0), pb = b.height - hudV.bottom.frame.minY
         if game.padTop != pt || game.padBottom != pb { game.padTop = pt; game.padBottom = pb; game.layoutBoard() }
         let bw = b.width - dp(40)
         let bs = hudV.baoV.sizeThatFits(CGSize(width: bw, height: 400))
@@ -362,7 +363,11 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
 
     // ---------- GameHost ----------
-    func hud() { hudV?.update(game, chuaVuon: chuaVuon(), progress: progress); hudV?.top.chamDo(BangLuat.coMoi(self)) }
+    private var dayCu = false
+    func hud() {
+        hudV?.update(game, chuaVuon: chuaVuon(), progress: progress); hudV?.top.chamDo(BangLuat.coMoi(self))
+        if let g = game, g.isTutorial != dayCu { dayCu = g.isTutorial; view.setNeedsLayout() }
+    }
     /** Nút "?" (F20, Intro.helpCard(tuMan = true) của bản Android): bảng Luật chơi chỉ có thẻ vuốt và nút Xong. */
     func moLuat() {
         sfx.play("go", vol: 0.6)
@@ -380,6 +385,10 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
     /** Chấm lượt 15 điểm rời ô vừa dùng trên thanh lượt, vòng ra một bên rồi lao vào đèn vừa chạm trong 0,34 s, nhỏ và mờ dần (domBay của web). */
     /** Màn dạy: chạm dồn khi chưa tới lượt chạm thì đồng hồ cát hiện giữa màn, lật qua lật lại rồi mờ đi trong 1,3 s (#dongho của web). */
+    func nutLui() -> CGPoint? {
+        guard let u = hudV?.bottom.undo, !u.isHidden, let g = game else { return nil }
+        return u.convert(CGPoint(x: u.bounds.midX, y: 0), to: g)
+    }
     func dongHo() {
         guard let img = Ui.kit.img("dongho") else { return }
         let h: CGFloat = 112, w = h * img.size.width / max(1, img.size.height)

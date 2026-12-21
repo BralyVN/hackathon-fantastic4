@@ -25,6 +25,8 @@ protocol GameHost: AnyObject {
     func domBay(_ toi: CGPoint)
     /** Màn dạy: chạm dồn lúc chưa được chạm thì đồng hồ cát hiện giữa màn, lật một vòng (#dongho của web). */
     func dongHo()
+    /** Tâm trên của nút Lùi lại, theo toạ độ của bàn chơi (bong bóng "Bấm Lùi lại" chỉ vào đó). */
+    func nutLui() -> CGPoint?
 }
 
 private let TICK = 1.0 / 60
@@ -248,6 +250,7 @@ final class GameView: UIView {
         for l in cotL { l.contents = GameView.cotAnh.cgImage; l.compositingFilter = "plusL"; l.zPosition = 1.2; l.anchorPoint = CGPoint(x: 0.5, y: 0); layer.addSublayer(l) }
         for l in suongL { l.contents = GameView.suongAnh.cgImage; l.compositingFilter = "plusL"; l.zPosition = 1.25; l.opacity = 0.05; layer.addSublayer(l) }
         layer.addSublayer(lopDay.goc)
+        bongV.layer.zPosition = 5; addSubview(bongV)
     }
 
     /** Bàn chơi không tự vẽ: vẽ lại là vẽ lại lớp dong và hai lớp quầng. */
@@ -332,7 +335,9 @@ final class GameView: UIView {
         if !led { progress.ganToi(li) }
         host?.say(nil, warn: false)
         host?.hud()
+        chuY = nil
         batDay()
+        ccVao()
         if led && !coDay { after(0.6) { [weak self] in self?.tuChi() } }
         setNeedsDisplay()
     }
@@ -403,6 +408,7 @@ final class GameView: UIView {
         if !led && !Engine.lost(S) { luiCon -= 1 }
         undo()
         if coDay { daLui() }
+        ccLui()
     }
 
     private func undo() {
@@ -429,6 +435,7 @@ final class GameView: UIView {
     private func tap(_ j: Int) {
         if over { return }
         if coDay && !choCham(j) { return }
+        if ccChan(j) { return }
         if han > 0 && sparks < 1 { return }
         if !Engine.can(L, S, j) { nope(j); return }
         stack.append((S.copy(), taps - mat, j)); nhayLui = false; nhayLai = false
@@ -539,13 +546,14 @@ final class GameView: UIView {
      */
     private static let DAY: [[Buoc]] = [
         [.y("muc", nil), .cham([5, 1]), .bay],
-        [.cham([2, 1]), .bay, .y("toiden", nil), .cham([5, 3]), .bay],
+        [.cham([2, 1]), .bay, .y("cua", nil), .cham([5, 3]), .bay],   // base 6.1 F1 (Android): dạy "phải bay qua ô trước cửa"
         [.cham([2, 1]), .bay, .y("mac", nil), .lui, .cham([3, 7]), .bay, .y("duong", [2, 1]), .cham([2, 1]), .bay],
         [.cham([3, 2]), .bay, .y("chan", nil), .cham([5, 2]), .bay, .y("con", nil), .cham([1, 2]), .bay],
         [.y("thieu", [5, 1]), .cham([1, 7]), .bay, .y("cho", nil), .cham([5, 7]), .bay, .y("pha", nil), .cham([5, 1]), .bay],
     ]
     /** Mỗi khoảnh khắc chiếu bao lâu (giây); chưa hết thì chưa chạm được gì. */
-    private static let DAI: [String: Double] = ["muc": 1.1, "toiden": 1.1, "mac": 1.2, "duong": 1.2, "chan": 1.5, "con": 1.0, "cho": 1.2, "pha": 0.56, "thieu": 1.6, "het": 0.9, "sang": 0.5]
+    /// base 6.1 F16 (Android): mỗi khoảnh khắc chiếu dài thêm 1 giây để kịp đọc câu giải thích.
+    private static let DAI: [String: Double] = ["muc": 1.1, "toiden": 1.1, "cua": 1.6, "mac": 1.2, "duong": 1.2, "chan": 1.5, "con": 1.0, "cho": 1.2, "pha": 1.3, "thieu": 1.6, "het": 0.9, "sang": 0.5].mapValues { $0 + 1 }
     private static let DOSAI = UIColor(hex: "#ff7063"), XANH = UIColor(hex: "#8bf6b6"), VANG = UIColor(hex: "#ffce61")
     /** Đường bay mẫu của một đèn (tutorialRoute của web): các điểm theo ô, đàn nào bay, đèn nào, kết thúc ra sao. */
     private struct DuongCT { let diem: [CGPoint]; let k: Int; let j: Int; let end: String; let block: Int }
@@ -556,6 +564,7 @@ final class GameView: UIView {
     private enum Soi { case k(Int), j(Int), i(Int), nha, diem([CGPoint]), tay(Int) }
     private var D = DayS()
     private let lopDay = LopDay()
+    private let bongV = BongView()
     /** Màn đang mở có kịch bản dạy dùng được (đủ đèn ở đúng ô). */
     private var dayOK = false
     private var coDay: Bool { led && dayOK }
@@ -583,8 +592,9 @@ final class GameView: UIView {
         guard let b = buoc() else { lopDay.soi(nil, mo: 0); lopDay.xoa(); host?.hud(); return }
         switch b {
         case let .y(y, o):
-            var d = y == "muc" ? Canh(y: "muc") : y == "duong" || y == "thieu" ? Canh(y: y) : xet()
+            var d = y == "muc" ? Canh(y: "muc") : y == "duong" || y == "thieu" || y == "cua" ? Canh(y: y) : xet()
             if y == "duong" || y == "thieu", let o = o { d.j = denO(o) }
+            if y == "cua" { d.k = S.s.firstIndex { $0.st == St.MAZE && L.nb[L.front].contains($0.c) } ?? S.s.firstIndex { $0.st == St.MAZE } ?? 0 }
             chieu(&d); D.canh = d; D.han = GameView.DAI[y] ?? 1
         case let .cham(o):
             let j = denO(o); cue = j; idleCue = 0; lopDay.xoa(); soi([.tay(j)])
@@ -713,6 +723,7 @@ final class GameView: UIView {
         switch d.y {
         case "muc": soi(S.s.indices.filter { conDan(S.s[$0]) }.map { Soi.k($0) } + [.nha])
         case "toiden", "con": soi([.k(d.k), .nha])
+        case "cua": soi([.k(d.k), .i(L.front), .nha])
         case "mac": soi([.diem(d.diem), .k(d.k)])
         case "duong":
             if let r = duongCT(d.j) { d.diem = r.diem; soi([.diem(r.diem), .j(d.j), .k(r.k)]) } else { soi([.j(d.j)]) }
@@ -728,6 +739,7 @@ final class GameView: UIView {
         }
     }
     private func chieu(_ d: inout Canh) {
+        chuY = d; chuHet = time + (GameView.DAI[d.y] ?? 0)
         lopDay.xoa()
         sfx.play(d.y == "mac" || d.y == "chan" || d.y == "het" ? "off" : "go", rate: 1.15, vol: 0.5)
         tinh(&d)
@@ -738,6 +750,11 @@ final class GameView: UIView {
         switch d.y {
         case "muc": for k in S.s.indices where conDan(S.s[k]) { cungNha(tren(k), 90) }; timCua()
         case "toiden", "con": cungNha(tren(d.k), 90); timCua()
+        case "cua":   // đàn đứng cạnh nhà: ✗; vệt xanh từ đàn qua ô trước cửa vào cửa; ✓ ở nhà (Day.kt của Android)
+            let a = tren(d.k), f = oc(L.front)
+            dauO(.sai, a.x + (a.x < f.x ? -0.7 : 0.7), a.y - 0.5, 120)
+            vetO([oc(S.s[d.k].c), f, CGPoint(x: home.x, y: home.y + 0.3)], GameView.XANH, 420, 600)
+            dauO(.dung, home.x + 0.75, home.y - 0.5, 1050)
         case "mac":
             vetO(catNet(d.diem, 0, 0.62), GameView.DOSAI)
             if let e = d.diem.last { dauO(.sai, e.x + 0.62, e.y - 0.62, 290) }
@@ -794,6 +811,252 @@ final class GameView: UIView {
         }
         lopDay.pha(hat, mau: UIColor(hex: GameView.HEXD[c]), calm: calmV)
     }
+
+    // ---------- base 6.1 F16 (Day.kt của Android): bong bóng chữ cạnh thứ đang được nói tới ----------
+    /** Câu và chỗ đứng của bong bóng: vi 0 = trên điểm neo, 1 = dưới, 2 = giữa trên cùng, 3 = trên nút Lùi lại. Toạ độ theo ô. */
+    struct BongD { var text = NSAttributedString(); var x: CGFloat = 0; var y: CGFloat = 0; var vi = 2; var tay = false; var lech = false }
+    private var chuY: Canh?
+    private var chuHet: Double = 0
+    /** Câu của từng bước theo màn ('-': lúc đàn đang bay thì ẩn chữ). */
+    private static let CAU_BUOC: [[String]] = [
+        ["muc", "cham", "bay"],
+        ["cham", "-", "cua", "chamcu", "vaonha"],
+        ["cham", "-", "mac", "lui", "cham", "-", "duong", "cham", "-"],
+        ["cham", "-", "chan", "tranh", "-", "con", "cham", "-"],
+        ["thieu", "vaohoa", "-", "cho", "cham", "-", "pha", "cham", "-"],
+    ]
+    private static let HEXB: [UIColor] = ["#FF5A5E", "#5FE08A", "#5CA9FF", "#FFDC5A", "#FF9A35", "#C98BFF"].map { UIColor(hex: $0) }
+    private static var day5: [String: Any] { Chu.raw("day5") as? [String: Any] ?? [:] }
+    private static let chuThuong: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor(hex: "#FFF3C9")]
+    private static func mauChu(_ sb: NSMutableAttributedString, _ c: Int, _ dam: Bool) {
+        guard let ds = day5[dam ? "mauD" : "mau"] as? [String], c >= 0, c < ds.count else { return }
+        sb.append(NSAttributedString(string: ds[c].replacingOccurrences(of: " ", with: "\u{00A0}"), attributes: [.foregroundColor: HEXB[c], .daMau: true]))
+    }
+    private static func phep(_ sb: NSMutableAttributedString, _ f: [Int]) {
+        mauChu(sb, f[0], false); sb.append(NSAttributedString(string: "\u{00A0}+\u{00A0}", attributes: chuThuong)); mauChu(sb, f[1], false)
+        if f.count > 2 { sb.append(NSAttributedString(string: "\u{00A0}=\u{00A0}", attributes: chuThuong)); mauChu(sb, f[2], false) }
+    }
+    /** cauDay của Android: {m} tên màu đậm có màu, {f} phép pha màu, {n} số, {n|một|nhiều}, {b} tên nút Lùi lại. */
+    func cauDay(_ k: String, m: Int = -1, n: Int = 1, f: [Int]? = nil) -> NSAttributedString {
+        var t = GameView.day5[k] as? String ?? ""
+        if t.isEmpty { return NSAttributedString() }
+        if let re = try? NSRegularExpression(pattern: "\\{n\\|([^|}]*)\\|([^}]*)\\}") {
+            t = re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: n == 1 ? "$1" : "$2")
+        }
+        t = t.replacingOccurrences(of: "{n}", with: "\(n)").replacingOccurrences(of: "{b}", with: Chu.T("lui"))
+        t = t.replacingOccurrences(of: "đom đóm {m}", with: "đom\u{00A0}đóm\u{00A0}{m}")
+        let sb = NSMutableAttributedString(); var buf = ""
+        func xa() { if !buf.isEmpty { sb.append(NSAttributedString(string: buf, attributes: GameView.chuThuong)); buf = "" } }
+        var i = t.startIndex
+        while i < t.endIndex {
+            let r = t[i...]
+            if r.hasPrefix("{m}") && m >= 0 { xa(); GameView.mauChu(sb, m, true); i = t.index(i, offsetBy: 3) }
+            else if r.hasPrefix("{f}"), let f = f, f.count >= 2 { xa(); GameView.phep(sb, f); i = t.index(i, offsetBy: 3) }
+            else { buf.append(t[i]); i = t.index(after: i) }
+        }
+        xa()
+        return sb
+    }
+    /** F17: "Hoa tách màu: (gốc →) a + b". */
+    private func cauTach(_ goc: Int, _ a: Int, _ b: Int) -> NSAttributedString {
+        let t = GameView.day5["tach"] as? String ?? ""
+        guard let r = t.range(of: "{f}") else { return NSAttributedString(string: t, attributes: GameView.chuThuong) }
+        let sb = NSMutableAttributedString(string: String(t[..<r.lowerBound]), attributes: GameView.chuThuong)
+        if goc >= 0 { GameView.mauChu(sb, goc, false); sb.append(NSAttributedString(string: "\u{00A0}→\u{00A0}", attributes: GameView.chuThuong)) }
+        GameView.phep(sb, [a, b]); sb.append(NSAttributedString(string: String(t[r.upperBound...]), attributes: GameView.chuThuong))
+        return sb
+    }
+    private func cauKhac(_ d: Canh?) -> NSAttributedString {
+        guard let d = d else { return NSAttributedString() }
+        switch d.y {
+        case "thieu": let c = L.lamps[d.j].c; let h = hoaCua(c); return cauDay("thieu", m: c, f: h.m.isEmpty ? nil : h.m)
+        case "pha":
+            guard d.k >= 0, d.k < S.s.count, let f = (1...3).first(where: { Engine.MIX[$0]?[2] == S.s[d.k].q }), let mx = Engine.MIX[f] else { return NSAttributedString() }
+            return cauDay("pha", f: mx)
+        case "con": return cauDay("con", n: S.s.filter { conDan($0) && $0.st != St.UNBORN }.count)
+        case "het", "sang", "cua", "mac", "chan", "cho", "duong", "muc": return cauDay(d.y)
+        default: return NSAttributedString()
+        }
+    }
+    private func neo(_ k: String?, _ s: Buoc?) -> BongD? {
+        func den(_ j: Int) -> BongD? { guard j >= 0, j < L.lamps.count else { return nil }; let b = lampBody(L.lamps[j]); return BongD(x: b.x, y: b.y - 0.62, vi: 0, tay: true) }
+        func dan(_ i: Int) -> BongD? { guard i >= 0, i < S.s.count else { return nil }; let p = oc(S.s[i].c); return BongD(x: p.x, y: p.y - 0.45, vi: 0) }
+        func o(_ i: Int) -> BongD { let p = oc(i); return BongD(x: p.x, y: p.y - 0.45, vi: 0) }
+        var d: Canh? = nil
+        if let c = chuY, time < chuHet { d = c } else if case .y? = s { d = chuY }
+        if let d = d, cauKhac(d).length > 0 {
+            switch d.y {
+            case "cua": let p = oc(L.front); return BongD(x: p.x, y: p.y + 0.5, vi: 1)
+            case "muc": return BongD(x: home.x, y: home.y - 1.5, vi: 0)
+            case "thieu", "het", "sang", "duong": return d.j >= 0 ? den(d.j) : nil
+            case "cho", "pha": return d.i >= 0 ? o(d.i) : nil
+            case "chan", "con":
+                if li == 3 {
+                    var n = dan(d.k); let m = d.y == "chan" && d.m >= 0 ? dan(d.m) : nil
+                    if let n0 = n, let m = m, m.y < n0.y { n = m }
+                    return n.map { BongD(x: $0.x, y: $0.y - 0.4, vi: 0, lech: true) }
+                }
+                return dan(d.k)
+            case "mac": return dan(d.k)
+            default: return nil
+            }
+        }
+        switch s {
+        case let .cham(o)?: return den(denO(o))
+        case .lui?: return BongD(vi: 3)
+        case .bay?:
+            if k == "vaonha" { let p = oc(L.front); return BongD(x: p.x, y: p.y + 0.5, vi: 1) }
+            return stack.last.flatMap { den($0.2) }
+        default: return nil
+        }
+    }
+    /** Câu và chỗ đứng của bong bóng lúc này; nil = không có gì để nói (bong() của Day.kt). */
+    private func bongDay() -> BongD? {
+        if winT >= 0 { return nil }
+        let s = buoc(), k: String? = li < GameView.CAU_BUOC.count && D.b < GameView.CAU_BUOC[li].count ? GameView.CAU_BUOC[li][D.b] : nil
+        var h = chuY != nil && time < chuHet ? cauKhac(chuY) : NSAttributedString()
+        if h.length == 0 {
+            switch s {
+            case let .cham(o)?: let j = denO(o); h = j >= 0 ? cauDay(k ?? "cham", m: L.lamps[j].c) : NSAttributedString()
+            case .y?: h = cauKhac(chuY)
+            case .lui?: h = cauDay("lui")
+            case .bay?: h = k == "-" ? NSAttributedString() : cauDay(k ?? "bay")
+            default: break
+            }
+        }
+        if h.length == 0 { return nil }
+        guard var n = neo(k, s) else { return BongD(text: h) }
+        n.text = h
+        return n
+    }
+    /** ccBong của Android: câu ở màn đầu gặp cơ chế mới. */
+    private func ccBong() -> BongD? {
+        guard let c = cc, winT < 0, !(host?.coThe() ?? false) else { return nil }
+        if ccDangSu() {
+            switch c.su {
+            case "congmo": if let i = L.cong.firstIndex(of: true) { return BongD(text: cauDay("congmo"), x: cx(i), y: cy(i) - 0.5, vi: 0) }
+            case "vong": if c.ra >= 0 { return BongD(text: cauDay("vong"), x: cx(c.ra), y: cy(c.ra) - 0.5, vi: 0) }
+            case "qcvao": return BongD(text: cauDay("qcvao"), x: cx(L.front), y: cy(L.front) - 0.5, vi: 0)
+            case "muichan": if c.ra >= 0 { return BongD(text: cauDay("muichan"), x: cx(c.ra), y: cy(c.ra) - 0.5, vi: 0) }
+            case "giovoi":
+                if let g = L.lamps.firstIndex(where: { $0.han > 0 }) { let b = lampBody(L.lamps[g]); return BongD(text: cauDay("giovoi", n: Engine.conGio(L, S, g)), x: b.x, y: b.y - 0.62, vi: 0) }
+            case "tach":
+                if c.k >= 0, c.k < S.s.count, c.m >= 0, c.m < S.s.count {
+                    let a = S.s[c.k], goc = Engine.tachRa(L.flo[a.c])?[2] ?? -1
+                    return BongD(text: cauTach(goc, a.q, S.s[c.m].q), x: cx(a.c), y: cy(a.c) - 0.6, vi: 0)
+                }
+            default: break
+            }
+            return nil
+        }
+        guard c.b < c.path.count else { return nil }
+        let j = c.path[c.b]
+        if !rest || cue != j { return nil }
+        let k = c.goc ? GameView.CC_MAN[li]?[c.b] ?? "cham" : "cham", p = lampBody(L.lamps[j])
+        return BongD(text: cauDay(k, m: L.lamps[j].c), x: p.x, y: p.y - 0.62, vi: 0, tay: true)
+    }
+    /** Mỗi khung hình: đặt câu cho bong bóng (veBong của Android). */
+    private func capBong(_ dt: Double) {
+        guard L != nil else { return }
+        let b = led ? (coDay ? bongDay() : nil) : ccBong()
+        var neoPx = CGPoint(x: bounds.width / 2, y: 0)
+        if let b = b {
+            if b.vi == 3 { neoPx = host?.nutLui() ?? CGPoint(x: bounds.width / 2, y: bounds.height - padBottom) }
+            else if b.vi != 2 { neoPx = CGPoint(x: ox + b.x * cs, y: oy + b.y * cs) }
+        }
+        bongV.cap(b, neo: neoPx, tren: padTop, duoi: bounds.height - padBottom, cs: cs, dt: dt)
+    }
+
+    /** Hàng chấm tiến độ của phần dạy: mỗi màn dạy một chấm (0 xong / 1 đang làm / 2 chưa tới). */
+    func tutorialDots() -> [Int] { (0..<GameView.DAY.count).map { $0 < li ? 0 : $0 == li ? 1 : 2 } }
+
+    // ---------- base 6.1 F17 (Android): dẫn tay ở màn đầu gặp cổng, đồng hồ cát, vòng nấm, hoa tách, mũi tên, nến ----------
+    /** path: lời giải còn lại; b: chạm thứ mấy; goc: còn theo lời giải gốc; su: chuyện đang chiếu (sân tối lại, chưa chạm được). */
+    private final class CC { var path: [Int]; var b = 0; var goc = true; var su: String?; var suHet: Double = 0; var k = -1, m = -1, ra = -1; init(_ p: [Int]) { path = p } }
+    private var cc: CC?
+    private var ccMo = false
+    private var ccSoi: [CGPoint3]?
+    private var ccSoiA: CGFloat = 0
+    struct CGPoint3 { let x: CGFloat, y: CGFloat, r: CGFloat }
+    private static let CC_MAN: [Int: [Int: String]] = [50: [0: "cong1", 1: "cong2"], 30: [0: "gio1", 2: "gio2"], 60: [1: "vong1", 2: "qc1", 3: "qc2"], 70: [0: "tach1"], 40: [0: "mui1", 2: "mui2"], 80: [2: "nen1", 3: "nen2"]]
+    private static let CC_SU = 2.3
+    private func ccDangSu() -> Bool { guard let c = cc, c.su != nil else { return false }; return time < c.suHet }
+    /** Chỉ khi chưa thắng màn này lần nào. Lời giải tìm ở luồng riêng. */
+    private func ccVao() {
+        cc = nil; ccSoi = nil; ccMo = false
+        if led || GameView.CC_MAN[li] == nil || progress.stars(li) > 0 { return }
+        let id = loadId, Lc = L!, st = S.copy()
+        ccMo = Engine.moCong(L, S)
+        worker.async { [weak self] in
+            let r = Engine.solve(Lc, st, cap: 400000)
+            DispatchQueue.main.async { guard let self = self, id == self.loadId, let p = r.path, !p.isEmpty else { return }; self.cc = CC(p) }
+        }
+    }
+    /** Lùi lại: tìm lại lời giải từ thế đang đứng, bàn tay dẫn tiếp; từ đó chỉ còn câu "Chạm vào đèn …". */
+    private func ccLui() {
+        guard let c = cc else { return }
+        c.su = nil; ccSoi = nil; ccMo = Engine.moCong(L, S)
+        let id = loadId, Lc = L!, st = S.copy()
+        worker.async { [weak self] in
+            let r = Engine.solve(Lc, st, cap: 400000)
+            DispatchQueue.main.async {
+                guard let self = self, id == self.loadId, self.cc === c else { return }
+                if let p = r.path, !p.isEmpty { c.path = p; c.b = 0; c.goc = false } else { self.cc = nil }
+            }
+        }
+    }
+    /** true = chặn lần chạm này: chỉ đèn được chỉ mới bật; chạm đèn khác thì đèn lắc, không mất đốm. */
+    private func ccChan(_ j: Int) -> Bool {
+        guard let c = cc, !led else { return false }
+        if rest && !ccDangSu() && c.b < c.path.count && c.path[c.b] == j && Engine.can(L, S, j) {
+            c.b += 1
+            if li == 30 && c.goc && c.b == 1 { after(0.25) { [weak self] in self?.ccSu("giovoi") } }   // F47
+            if li == 40 && c.goc && c.b == 3 { let mc = L.lamps[j].c; after(0.25) { [weak self] in self?.ccSu("muichan", m: mc) } }   // F48
+            return false
+        }
+        if j < shake.count { shake[j] = 0.6 }
+        sfx.play("off", pan: pan(L.lamps[j].i), vol: 0.6); host?.haptic("rigid")
+        return true
+    }
+    private func ccSu(_ y: String, k: Int = -1, m: Int = -1, ra: Int = -1) {
+        guard let c = cc, !led, winT < 0 else { return }
+        c.su = y; c.suHet = time + GameView.CC_SU; c.k = k; c.m = m; c.ra = ra; cue = -1
+        var o: [CGPoint3] = []
+        switch y {
+        case "congmo": for i in 0..<L.N where L.cong[i] || L.nut[i] { o.append(CGPoint3(x: cx(i), y: cy(i), r: 1.05)) }
+        case "vong": for i in L.vong { o.append(CGPoint3(x: cx(i), y: cy(i), r: 1.15)) }
+        case "tach": if k >= 0 && k < S.s.count { o.append(CGPoint3(x: cx(S.s[k].c), y: cy(S.s[k].c), r: 1.3)) }
+        case "giovoi": if let g = L.lamps.firstIndex(where: { $0.han > 0 }) { let b = lampBody(L.lamps[g]); o.append(CGPoint3(x: b.x, y: b.y, r: 1.05)) }
+        case "muichan":
+            let kk = S.s.firstIndex { $0.st == St.MAZE && $0.q == m }
+            let tren = Set(kk.flatMap { Engine.route(L, S, $0)?.cells } ?? [])
+            c.ra = (0..<L.N).first { L.mui[$0] >= 0 && !tren.contains($0) } ?? -1
+            if c.ra >= 0 { o.append(CGPoint3(x: cx(c.ra), y: cy(c.ra), r: 1.05)) }
+        default: break
+        }
+        ccSoi = o.isEmpty ? nil : o
+    }
+    private func ccBuoc() {
+        guard let c = cc else { return }
+        if c.su != nil && !ccDangSu() { c.su = nil; ccSoi = nil }
+        if over || winT >= 0 || ccDangSu() { return }
+        guard c.b < c.path.count else { return }
+        let j = c.path[c.b]
+        if rest && Engine.can(L, S, j) && cue != j { cue = j; idleCue = 0 }
+    }
+    /** Lúc cơ chế xảy ra: sân tối đi, chỉ sáng chỗ đó (veSoiCC của Android). Vẽ theo ô. */
+    private func veSoiCC(_ g: CGContext) {
+        let dang = ccDangSu() && ccSoi != nil
+        ccSoiA = dang ? min(1, ccSoiA + 0.08) : max(0, ccSoiA - 0.08)
+        guard ccSoiA > 0, let o = ccSoi else { return }
+        let p = CGMutablePath()
+        p.addRect(CGRect(x: -ox / cs - 1, y: -oy / cs - 1, width: bounds.width / cs + 2, height: bounds.height / cs + 2))
+        for q in o { p.addEllipse(in: CGRect(x: q.x - q.r, y: q.y - q.r, width: 2 * q.r, height: 2 * q.r)) }
+        g.addPath(p); g.setFillColor(UIColor(5, 8, 26, Int(150 * ccSoiA)).cgColor); g.fillPath(using: .evenOdd)
+        g.setLineWidth(0.06); g.setStrokeColor(UIColor(255, 226, 160, Int(120 * ccSoiA)).cgColor)
+        for q in o { g.strokeEllipse(in: CGRect(x: q.x - q.r, y: q.y - q.r, width: 2 * q.r, height: 2 * q.r)) }
+    }
+
 
     /** Ngồi yên 15 giây (màn thường): lắc nút Gợi ý để mời bấm. */
     private func demYen(_ dt: Double) {
@@ -986,6 +1249,7 @@ final class GameView: UIView {
             sfx.play("mac", pan: pan(w.c)); host?.haptic("mang"); host?.say(Chu.T("mang"), warn: true); host?.hud()
         case "exit":   // tới ô trước cửa: cửa bắt đầu hút (pullThroughDoor)
             hut[k] = Hut(t: time)
+            if li == 60, let c = cc, c.goc, c.b == 3 { ccSu("qcvao") }   // F43
         case "home":   // fxHome: xếp hàng "về tới nhà", lúc đàn lọt hẳn qua cửa mới khen, nảy nhà, sáng chip
             let idx = veNhom[k] ?? { let n = veNhom.count % 5; veNhom[k] = n; return n }()
             let at = max(max(time + 0.08, (hut[k]?.t ?? time) + DD * 0.9), (denNha.last?.at ?? -1) + 0.225)
@@ -1027,6 +1291,7 @@ final class GameView: UIView {
             sen[a.c] = 0.9
             rip.append(Gon(x: x, y: y, c: a.q, t: 0, d: 1, R: 3.6, a: 0.6))
             if m >= 0 && m < S.s.count { rip.append(Gon(x: x, y: y, c: S.s[m].q, t: 0.12, d: 1.1, R: 4.2, a: 0.6)) }
+            ccSu("tach", k: k, m: m)
         default: break
         }
     }
@@ -1045,7 +1310,10 @@ final class GameView: UIView {
             acc += dt * r
             while acc >= TICK {
                 acc -= TICK
+                let truoc = cc != nil && L.vong.count == 2 ? S.s.map { $0.c } : nil
                 let mv = Engine.step(L, S, K) { [weak self] e, k, m in self?.events(e, k, m) }
+                if let truoc = truoc { for k in S.s.indices where k < truoc.count { let a = truoc[k], b2 = S.s[k].c; if a != b2 && L.vong.contains(a) && L.vong.contains(b2) { ccSu("vong", ra: b2) } } }
+                if cc != nil && L.cong.contains(true) { let mo = Engine.moCong(L, S); if mo && !ccMo { ccSu("congmo") }; ccMo = mo }
                 if !mv && !rest { rest = true; if hintWait { hint() } else if led && !coDay { tuChi() }; host?.hud() }
                 if mv { rest = false }
                 if L.vong.count == 2 { let nx = nhipCong(); acc *= nx / r; r = nx }
@@ -1053,6 +1321,8 @@ final class GameView: UIView {
         }
         theoCong(dt)
         stepDay(dt)
+        ccBuoc()
+        capBong(dt)
         // hết đốm sáng mà chưa về hết: mời chơi lại
         if rest && !over && han > 0 && sparks < 1 && !Engine.won(S) {
             over = true; outT = 0; sfx.play("lui", rate: 0.62); host?.haptic("rigid"); forget(); host?.hud()
@@ -2638,6 +2908,7 @@ final class GameView: UIView {
         drawHat(g)
         drawPreview(g)
         veNhac(g, t)
+        veSoiCC(g)
         drawCue(g, t)
         g.restoreGState()
         veKhi(g, t)
@@ -2813,7 +3084,15 @@ final class GameView: UIView {
             if !het { blit(g, dots[c], fx, fy, D * 0.75, on ? 0.34 : miss ? 0.10 + 0.26 * nh : 0.13) }
         }
         // chấm công thức ở giữa: màu sẽ pha ra, có hình riêng của màu
-        if left && inn == nil && out == nil && !ph && winT < 0 { domMau(g, M[2], x, y, 0.105 * (1 + 0.05 * sin(t * 2.2))) }
+        // veSen của bản Android: chấm màu kết quả ở tâm là viên tròn sáng (trắng → màu → màu tối), nhịp nhẹ
+        if left && inn == nil && out == nil && !ph && winT < 0 {
+            let pr = 0.105 * (1 + 0.05 * sin(t * 2.2)), l = LIT[M[2]].rgbArray0
+            blit(g, dots[M[2]], x, y, pr * 3, 150 / 255)
+            let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.white.cgColor, LIT[M[2]].cgColor, UIColor(red: l[0] / 2, green: l[1] / 2, blue: l[2] / 2, alpha: 1).cgColor] as CFArray, locations: [0, 0.45, 1])!
+            g.saveGState(); g.addEllipse(in: CGRect(x: x - pr, y: y - pr, width: 2 * pr, height: 2 * pr)); g.clip()
+            g.drawRadialGradient(gr, startCenter: CGPoint(x: x - pr * 0.3, y: y - pr * 0.35), startRadius: 0, endCenter: CGPoint(x: x - pr * 0.3, y: y - pr * 0.35), endRadius: pr * 1.3, options: [.drawsAfterEndLocation])
+            g.restoreGState()
+        }
         if out != nil { blit(g, dots[M[2]], x, y, 0.8, 0.35) }
     }
     private static let nenVong = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(10, 14, 34, 0), UIColor(10, 16, 30, 217), UIColor(10, 14, 34, 0)].map { $0.cgColor } as CFArray, locations: [0, 0.6, 1])!
@@ -3141,8 +3420,10 @@ final class GameView: UIView {
             let nhin = chon || move ? huong : 0
             let tip = calmV ? (up > 0 ? air!.roll : 0) : (up > 0 ? air!.roll : max(-0.21, min(0.21, d.vx * 0.051)) + (chon ? 0.13 * huong : 0)) + (w.st == St.STUCK ? sin(t * 27) * 0.10 : 0)
             let fl = calmV ? 0.6 : air?.wing ?? 0.52 + 0.43 * sin(t * (move ? 38 : 13) + CGFloat(k))
-            let mat: UIImage? = buon ? matDau(c, 2) : vui ? nil : chop ? matDau(c, 3) : mau ? matDau(c, 4) : nhin != 0 ? kit.img("dd\(COL[c])\(nhin < 0 ? "L" : "R")") : nil
-            drawHead(g, c, x, y, d.z * zz * (1 + up * 0.09), vui && !buon, tip, fl, mat: mat)
+            // F23/F27 (fly62 của bản Android): đom đóm vẽ bằng mã Dom61, mặt theo trạng thái
+            var op = Dom61.Opt(); op.focus = chon || move; op.look = nhin; op.low = mau; op.calm = calmV
+            let face = buon ? 2 : vui ? 1 : chop ? 3 : 0
+            Dom61.veDau(g, c, x, y, d.z * zz * (1 + up * 0.09), t, face, fl, tip, op)
         }
     }
 
@@ -3219,12 +3500,11 @@ private struct Bake {
         }
         g.saveGState(); g.translateBy(x: ox, y: oy); g.scaleBy(x: cs, y: cs)
         if nw != nil && !ngay { DuongTG.floorNight(g, wt, CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0), li) }
-        var rr = Rnd(li * 131 + 29)
         // bầu trời phía sau nhà: trời, sao, trăng, dãy đồi, hàng bụi cây
         let yd: CGFloat = 0.02
         if yd - y0 > 0.05 && ngay {
             UIColor(hex: "#070A1E").setFill(); g.fill(CGRect(x: x0, y: y0 - 0.1, width: x1 - x0, height: yd - y0 + 0.1))
-            var rq2 = Rnd(li * 17 + 3)
+            var rq2 = RndW(li * 17 + 3)
             for (yy, sc, m) in [(CGFloat(0.42), CGFloat(1.55), [CGFloat(0.42), 0.42, 0.46]), (0.86, 1.12, [0.8, 0.8, 0.8])] {
                 guard let b = kit.img("c1_0")?.multiplied(.mul(m)) else { continue }
                 var x = x0 - 0.4
@@ -3235,11 +3515,15 @@ private struct Bake {
             g.saveGState(); g.clip(to: CGRect(x: x0, y: y0 - 0.1, width: x1 - x0, height: yd - y0 + 0.1))
             g.drawLinearGradient(gr, start: CGPoint(x: 0, y: min(y0, yd - 2.5)), end: CGPoint(x: 0, y: yd), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             g.restoreGState()
-            var rq = Rnd(li + 5)
-            for _ in 0..<26 {
+            var rq = RndW(li + 5)
+            for i in 0..<26 {
                 let x = x0 + rq.f() * (x1 - x0), y = yd - 0.5 - rq.f() * max(2, yd - y0), s = 0.012 + rq.f() * 0.022
                 UIColor(255, 246, 224).withAlphaComponent(0.35 + 0.6 * rq.f()).setFill()
-                g.fillEllipse(in: CGRect(x: x - s, y: y - s, width: 2 * s, height: 2 * s))
+                if i % 6 == 0 {   // sao tám cánh như bản Android
+                    let sp = CGMutablePath()
+                    for k in 0..<8 { let q = CGFloat(k) * .pi / 4, z = k & 1 == 1 ? s * 0.5 : s * 2.6, pt = CGPoint(x: x + cos(q) * z, y: y + sin(q) * z); if k == 0 { sp.move(to: pt) } else { sp.addLine(to: pt) } }
+                    sp.closeSubpath(); g.addPath(sp); g.fillPath()
+                } else { g.fillEllipse(in: CGRect(x: x - s, y: y - s, width: 2 * s, height: 2 * s)) }
             }
             let nx = cx(L.front)
             let mx = nx > (x0 + x1) / 2 - 0.2 ? x0 + (nx - x0) * 0.34 : nx + (x1 - nx) * 0.62
@@ -3258,11 +3542,14 @@ private struct Bake {
                 let x = x0 + (x1 - x0) * (CGFloat(i) + 0.5 * rq.f()) / CGFloat(n), z = 1.05 * (0.75 + 0.5 * rq.f())
                 g.fillEllipse(in: CGRect(x: x - z * 1.15, y: yd + 0.05 - z, width: z * 2.3, height: z * 2))
             }
-            var rq2 = Rnd(li * 17 + 3)
+            // chân trời theo chủ đề (NenChuDe.landscape của bản Android); Màn 1–20 vẫn hai hàng bụi cây
+            if let nwv = nw { landscape(g, wt, nwv, x0, x1, nx) } else {
+            var rq2 = RndW(li * 17 + 3)
             for (yy, sc, m) in [(CGFloat(0.42), CGFloat(1.55), T.bui.map { $0 * 0.82 }), (0.86, 1.12, T.bui)] {
                 guard let b = kit.img("c1_0")?.multiplied(.mul(m)) else { continue }
                 var x = x0 - 0.4
                 while x < x1 + 0.6 { standB(b, "c1_0", x, yy, sc * (0.62 + 0.34 * rq2.f())); x += sc * (0.62 + 0.30 * rq2.f()) }
+            }
             }
         }
         // lối đi theo thế giới (DuongTG: đường cát Màn 1–20, bốn kiểu đường của các chủ đề), vẽ ở hệ điểm ảnh rồi quay lại hệ ô
@@ -3273,31 +3560,72 @@ private struct Bake {
         // cây và bụi ở chỗ trống (không phải lối đi, không che đèn và nhà)
         var chu: [CGRect] = lamps.map { CGRect(x: $0.x - 0.48, y: $0.y - 1.36, width: 0.96, height: 1.46) }
         let hx = cx(L.front); chu.append(CGRect(x: hx - 1.45, y: -3, width: 2.9, height: 4.12))
-        let rieng = wt > 0 ? ["world\(wt)_0", "world\(wt)_1", "world\(wt)_2"] : []
-        let cay = (rieng.isEmpty ? ["c1_0", "c1_1"] : rieng).compactMap { k in kit.img(k).map { (k, ngay ? $0 : $0.multiplied(.mul(tone))) } }
-        guard !cay.isEmpty else { g.restoreGState(); return }
-        func trong(_ r: CGRect) -> Bool {
-            for y in Int(floor(r.minY + 0.06))...Int(floor(r.maxY - 0.06)) {
-                for x in Int(floor(r.minX + 0.06))...Int(floor(r.maxX - 0.06)) where x >= 0 && y >= 0 && x < L.W && y < L.H && !L.wall[y * L.W + x] { return false }
+        // bake() của bản Android: điểm nhấn ở chỗ trống lớn nhất, cây nhỏ trong ô tường, bụi lớn quanh rìa và phía dưới
+        var rw = RndW(li * 131 + 29)
+        func r() -> CGFloat { rw.f() }
+        func rai(_ w: Int) -> String { let v = r(); return v < 0.32 ? "c1_\(v < 0.16 ? 0 : 1)" : "world\(w)_\(v < 0.67 ? 1 : 2)" }
+        func trong(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ e: CGFloat = 0.06) -> Bool {
+            if Int(floor(b + e)) <= Int(floor(d - e)) && Int(floor(a + e)) <= Int(floor(c - e)) {
+                for y in Int(floor(b + e))...Int(floor(d - e)) { for x in Int(floor(a + e))...Int(floor(c - e)) where x >= 0 && y >= 0 && x < L.W && y < L.H && !L.wall[y * L.W + x] { return false } }
             }
-            return !chu.contains { $0.intersects(r) }
+            let q = CGRect(x: a, y: b, width: c - a, height: d - b)
+            return !chu.contains { $0.intersects(q) }
         }
-        var vat: [(UIImage, String, CGFloat, CGFloat, CGFloat)] = []
-        var yy = max(0.6, floor(y0)); while yy < y1 + 1 {
-            var xx = floor(x0) - 0.5; while xx < x1 + 0.5 {
-                let v = rr.f()
-                let (k, im) = cay[Int(v * CGFloat(cay.count)) % cay.count]
-                let h = (k.hasPrefix("c1") ? 0.9 : 1.25) * (0.75 + 0.45 * rr.f())
-                let w = h * kit.ratio(k)
-                let x = xx + rr.f() * 0.8, y = yy + rr.f() * 0.6
-                let r = CGRect(x: x - w / 2, y: y - h * 0.94, width: w, height: h * 0.98)
-                if rr.f() < 0.62 && trong(r) { vat.append((im, k, x, y, h)); chu.append(r.insetBy(dx: w * 0.18, dy: h * 0.2)) }
-                xx += 1.1
+        var vat: [(String, CGFloat, CGFloat, CGFloat)] = []
+        func dat(_ k: String, _ x: CGFloat, _ y: CGFloat, _ h: CGFloat) { let w = h * kit.ratio(k); vat.append((k, x, y, h)); chu.append(CGRect(x: x - w / 2, y: y - h * 0.94, width: w, height: h * 0.98)) }
+        // điểm nhấn của màn (F28: chủ đề riêng dùng cây cảnh của chủ đề)
+        let mk = wt > 0 ? "world\(wt)_0" : "m1_\(li % 10)", te = kit.ratio(mk)
+        var hh0: CGFloat = 2.5
+        while hh0 >= 1 && te > 0 {
+            let w = hh0 * te
+            if w <= 3.1 {
+                var best: (CGFloat, CGFloat, CGFloat)?
+                var y = 1.3 + hh0
+                while y <= (nw != nil ? y1 - 1.6 : y1 - 0.12) {
+                    var x = x0 + w / 2 + 0.1
+                    while x <= x1 - w / 2 - 0.1 {
+                        if trong(x - w / 2, y - hh0, x + w / 2, y) { let sc = abs(x - CGFloat(L.W) / 2) * 0.6 + abs(y - CGFloat(L.H) * 0.62) * 0.35 + r() * 0.5; if best == nil || sc < best!.2 { best = (x, y, sc) } }
+                        x += 0.25
+                    }
+                    y += 0.25
+                }
+                if let bb = best { dat(mk, bb.0, bb.1, hh0); break }
             }
-            yy += 1.0
+            hh0 -= 0.1
         }
-        for (im, k, x, y, h) in vat.sorted(by: { $0.3 < $1.3 }) {
-            softOval(g, x, y, h * 0.4, h * 0.12, 0.55)
+        // cây nhỏ trong mê cung: thưa, nằm gọn trong ô đất
+        let CN = [0, 1, 1, 2, 3, 4, 5, 5, 6, 7]
+        var o: [(Int, Int)] = []
+        if L.H > 2 && L.W > 2 { for y in 1..<(L.H - 1) { for x in 1..<(L.W - 1) where L.wall[y * L.W + x] { o.append((x, y)) } } }
+        XaoV8.sort(&o) { r() < 0.5 }
+        var soCay = 0; let toiDa = Int((CGFloat(o.count) * (nw != nil ? 0.30 : 0.42)).rounded())
+        for q in o {
+            if soCay >= toiDa { break }
+            let k = wt > 0 ? rai(wt) : "c1_\(CN[min(9, Int(r() * 10))])"
+            let hh = min(0.74, 0.84 / kit.ratio(k)) * (0.88 + 0.16 * r()), w = hh * kit.ratio(k)
+            let X = CGFloat(q.0) + 0.5 + (r() - 0.5) * (1 - w) * 0.5, Y = CGFloat(q.1) + 0.9 - r() * 0.06
+            if !trong(X - w / 2, Y - hh, X + w / 2, Y) { continue }
+            dat(k, X, Y, hh); soCay += 1
+        }
+        // bụi cây lớn quanh rìa và khoảng trống phía dưới
+        var vung: [(CGFloat, CGFloat, Bool)] = []
+        do { var y: CGFloat = 1.6; while y < y1 + 0.6 { vung.append((0.14, y, true)); vung.append((CGFloat(L.W) - 0.14, y, true)); y += 0.8 } }
+        do { var y = CGFloat(L.H) + 0.6; while y < y1 + 0.7 { var x = x0 + 0.2; while x < x1 { vung.append((x + (r() - 0.5) * 0.6, y + (r() - 0.5) * 0.3, false)); x += 1.05 }; y += 0.75 } }
+        XaoV8.sort(&vung) { r() < 0.5 }
+        let BK = [0, 0, 1, 0, 3, 4, 5, 6]
+        for v in vung {
+            if r() < (nw != nil ? (v.2 ? 0.50 : 0.56) : (v.2 ? 0.30 : 0.40)) { continue }
+            let k = wt > 0 ? rai(wt) : "c1_\(BK[min(7, Int(r() * 8))])"
+            let hh = k.hasSuffix("_0") || k.hasSuffix("_1") ? 0.85 + 0.45 * r() : 0.7 + 0.25 * r(), w = hh * kit.ratio(k)
+            if trong(v.0 - w / 2, v.1 - hh, v.0 + w / 2, v.1, 0.1) { dat(k, v.0, v.1, hh) }
+        }
+        var anhV = [String: UIImage]()
+        for (k, x, y, h) in vat.sorted(by: { $0.2 < $1.2 }) {
+            if nw != nil && L.swarms.contains(where: { abs(x - cx($0.i)) < 0.54 && y > cy($0.i) - 0.84 && y < cy($0.i) + 0.12 }) { continue }
+            guard let im = anhV[k] ?? kit.img(k).map({ ngay ? $0 : $0.multiplied(.mul(tone)) }) else { continue }
+            anhV[k] = im
+            let w = h * kit.ratio(k), dep = min(0.19, min(w * 0.155, h * 0.21))
+            softOval(g, x + w * (0.5 - kit.anchorX(k)) + 0.012 * w, y - 0.13 * dep, w * 0.535, dep * 1.18, 0.5)   // F35: bóng mềm dưới chân
             standB(im, k, x, y, h)
         }
         g.restoreGState()
@@ -3313,6 +3641,67 @@ private struct Bake {
         g.drawLinearGradient(nv, start: .zero, end: CGPoint(x: 0, y: Hh), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     }
 
+    /** NenChuDe.landscape của bản Android: biển (2), kẹo (4), rừng nấm (6), ốc đảo (8) ở chân trời sau nhà. hx: cột nhà. */
+    private func landscape(_ g: CGContext, _ w: Int, _ n: DuongTG.NW, _ x0: CGFloat, _ x1: CGFloat, _ hx: CGFloat) {
+        var r = RndW(714 + li); let span = x1 - x0
+        let moon = hx > (x0 + x1) / 2 - 0.2 ? x0 + (hx - x0) * 0.34 : hx + (x1 - hx) * 0.62
+        func c(_ s: String) -> CGColor { DuongTG.hx(s) }
+        func oval(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ col: CGColor) { g.setFillColor(col); g.fillEllipse(in: CGRect(x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry)) }
+        func lin(_ rect: CGRect, _ ya: CGFloat, _ yb: CGFloat, _ cols: [CGColor]) {
+            let n = cols.count, gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cols as CFArray, locations: (0..<n).map { CGFloat($0) / CGFloat(n - 1) })!
+            g.saveGState(); g.clip(to: rect); g.drawLinearGradient(gr, start: CGPoint(x: 0, y: ya), end: CGPoint(x: 0, y: yb), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]); g.restoreGState()
+        }
+        func stamp(_ id: Int, _ x: CGFloat, _ y: CGFloat, _ h: CGFloat, _ tint: [CGFloat], _ flip: Bool = false, _ ww: Int? = nil) {
+            let k = "world\(ww ?? w)_\(id)"; guard let b = kit.img(k)?.multiplied(.mul(tint)) else { return }
+            g.saveGState(); g.translateBy(x: x, y: y); if flip { g.scaleBy(x: -1, y: 1) }; standB(b, k, 0, 0, h); g.restoreGState()
+        }
+        if w == 2 {
+            lin(CGRect(x: x0, y: -0.92, width: span, height: 1.56), -0.92, 0.67, ["#255d85", "#174c73", "#166275", "#123849"].map(c))
+            for i in 0..<55 {
+                let z = r.f(), y = -0.9 + z * 1.23
+                let x = i % 2 == 1 ? x0 + span * r.f() : moon + (r.f() - 0.5) * (0.65 + z * 1.98)
+                oval(x, y, 0.04 + r.f() * 0.22, 0.008 + r.f() * 0.014, abs(x - moon) < 0.82 ? c("#a0edff62") : c("#7ecdda33"))
+            }
+            let p = CGMutablePath(); p.move(to: CGPoint(x: x0, y: 0.8)); p.addLine(to: CGPoint(x: x0, y: 0.1))
+            p.addCurve(to: CGPoint(x: x1, y: 0.15), control1: CGPoint(x: x0 + span * 0.3, y: -0.12), control2: CGPoint(x: x1 - span * 0.36, y: 0.5)); p.addLine(to: CGPoint(x: x1, y: 0.8)); p.closeSubpath()
+            g.addPath(p); g.setFillColor(c("#153848")); g.fillPath()
+        } else if w == 8 {
+            for i in 0..<10 {
+                let x = x0 + (CGFloat(i) + 0.3) * span / 10, y = -0.89 + r.f() * 0.38, a = 0.18 + r.f() * 0.23
+                g.setFillColor(c("#382346")); g.fill(CGRect(x: x - a, y: y, width: 2 * a, height: 1.1)); oval(x, y, a, a * 0.81, c("#382346"))
+                g.setFillColor(c("#ffc17f88")); g.fill(CGRect(x: x - 0.04, y: y + 0.08, width: 0.065, height: 0.094))
+            }
+            let cl = ["#583044", "#663b3e", "#402432"].map(c)
+            for i in 0..<3 {
+                let p = CGMutablePath(); p.move(to: CGPoint(x: x0, y: 0.9)); var x = x0
+                while x < x1 + 0.15 { p.addLine(to: CGPoint(x: x, y: -0.29 + CGFloat(i) * 0.35 + sin(x * 1.09 + CGFloat(i) * 2) * 0.24)); x += 0.1 }
+                p.addLine(to: CGPoint(x: x1, y: 1)); p.closeSubpath(); g.addPath(p); g.setFillColor(cl[i]); g.fillPath()
+            }
+        } else {
+            let mood = (w == 4 ? ["#51255a", "#421c4b", "#341738"] : ["#203959", "#162b45", "#122635"]).map(c)
+            for i in 0..<2 { for k in 0..<10 {
+                let x = x0 + (CGFloat(k) + r.f()) * span / 10, y = 0.15 + CGFloat(i) * 0.42
+                if i == 0 && k % 3 == 1 && abs(x - moon) > 1 && abs(x - hx) > 1 { stamp(0, x, 0.34, 1.25 + r.f() * 0.54, w == 4 ? [0.36, 0.18, 0.36] : [0.24, 0.36, 0.52], k % 3 == 0) }
+                oval(x, y, 1.04, 0.35 + r.f() * 0.48, mood[i])
+            } }
+        }
+        let g0 = n.ground[0], g00 = g0.copy(alpha: 0) ?? g0
+        lin(CGRect(x: x0, y: -0.14, width: span, height: 1.22), -0.14, 1.08, [g00, g0, g0, g0, g00])
+        let s: CGFloat = hx > (x0 + x1) / 2 ? 1 : -1, far = s == 1 ? x0 : x1, near = s == 1 ? x1 : x0
+        let tint = n.tone.map { $0 * 0.88 }
+        if w == 8 { stamp(0, far + s * 0.89, 0.62, 2.12, [0.51, 0.43, 0.49], false, 2); stamp(1, far + s * 1.77, 0.67, 0.89, tint) }
+        else { stamp(0, far + s * 0.62, 0.62, w == 2 ? 2.12 : 1.84, tint, s < 0) }
+        if abs(near - hx) > 1.92 { stamp(w == 2 ? 1 : w == 8 ? 2 : 0, near - s * 0.52, 0.60, 1.43, tint, s > 0) }
+        for i in 0..<7 {
+            let x = x0 + (CGFloat(i) + r.f() * 0.55) * span / 6.4
+            if abs(x - hx) < 1.02 || i % 3 == 2 { continue }
+            let id = i % 2 == 0 ? 2 : 1, hh = 0.42 + r.f() * 0.37, k = "world\(w)_\(id)"
+            // F35: bóng mềm dưới hàng cây chân trời
+            let ww = hh * kit.ratio(k), dep = min(0.19, min(ww * 0.155, hh * 0.21))
+            softOval(g, x + 0.012 * ww, 0.70 - 0.13 * dep, ww * 0.535, dep * 1.18, 0.21)
+            stamp(id, x, 0.70, hh, n.tone.map { $0 * 0.76 }, i % 3 == 1)
+        }
+    }
     private func standB(_ bm: UIImage, _ k: String, _ x: CGFloat, _ y: CGFloat, _ h: CGFloat) {
         let w = h * kit.ratio(k), ax = kit.anchorX(k)
         bm.draw(in: CGRect(x: x - w * ax, y: y - h, width: w, height: h))

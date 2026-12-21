@@ -42,7 +42,8 @@ final class Kit {
         lock.lock(); defer { lock.unlock() }
         if let i = cache[k] { return i }
         if miss.contains(k) { return nil }
-        var i = Res.image("kit/\(k).webp")
+        // badges61() / Assets.veDd của bản Android: ảnh đom đóm dd{màu}{mặt} vẽ lại bằng Dom61 (cánh xoè 0,65), khung 210×204
+        var i = Kit.laDd(k) ? Kit.veDd(k) : Res.image("kit/\(k).webp")
         if i == nil {
             if k.hasSuffix("_t") { i = Res.image("kit/\(k.dropLast(2)).webp") }
             else if k == "xnha" { i = Res.image("kit/inha.webp") }
@@ -56,15 +57,32 @@ final class Kit {
         return i
     }
 
+    static func laDd(_ k: String) -> Bool {
+        let a = Array(k); return a.count == 4 && a[0] == "d" && a[1] == "d" && "rgbyop".contains(a[2]) && "0123LR".contains(a[3])
+    }
+    /** dd?0 thường, 1 cười, 2 buồn, 3 chớp mắt, L/R liếc trái/phải. Vẽ gấp đôi cho nét. */
+    private static func veDd(_ k: String) -> UIImage? {
+        let a = Array(k), c = Array("rgbyop").firstIndex(of: a[2]) ?? 0, m = a[3]
+        var o = Dom61.Opt()
+        if m == "L" { o.look = -1 } else if m == "R" { o.look = 1 }
+        let face = Int(String(m)) ?? 0
+        let f = UIGraphicsImageRendererFormat(); f.scale = 2; f.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: 210, height: 204), format: f).image { ctx in
+            let g = ctx.cgContext; g.translateBy(x: 105, y: 102); g.scaleBy(x: 1.92, y: 1.92)
+            Dom61.firefly(g, c, 0, 0, face, 0.65, o)
+        }
+    }
+
     /** Tỉ lệ rộng / cao. */
     func ratio(_ k: String) -> CGFloat {
+        if Kit.laDd(k) { return 210.0 / 204.0 }
         if let m = meta[k], m.count >= 2, m[1] > 0 { return CGFloat(m[0] / m[1]) }
         if let i = img(k), i.size.height > 0 { return i.size.width / i.size.height }
         return 1
     }
     /** Tâm chân theo chiều ngang (0..1). */
     /** Cỡ ảnh gốc (điểm ảnh) ghi trong kit.json. */
-    func px(_ k: String) -> CGSize { meta[k].flatMap { $0.count >= 2 ? CGSize(width: $0[0], height: $0[1]) : nil } ?? img(k)?.size ?? CGSize(width: 1, height: 1) }
+    func px(_ k: String) -> CGSize { if Kit.laDd(k) { return CGSize(width: 210, height: 204) }; return meta[k].flatMap { $0.count >= 2 ? CGSize(width: $0[0], height: $0[1]) : nil } ?? img(k)?.size ?? CGSize(width: 1, height: 1) }
     func anchorX(_ k: String) -> CGFloat { meta[k].flatMap { $0.count > 2 ? CGFloat($0[2]) : nil } ?? 0.5 }
 }
 

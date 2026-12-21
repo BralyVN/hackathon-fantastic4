@@ -467,19 +467,16 @@ final class Hud {
         top.setChips(g.danMau())
         let day = g.isTutorial
         let n = g.han
-        top.luot.isHidden = !(n > 0 || day)
-        if day {   // màn dạy không giới hạn lượt: thanh vẫn hiện đủ 3 sao sáng, đứng yên (sync của web: remaining = total = limit = 3)
-            top.luot.thang = false; top.luot.n = 3; top.luot.bay = false; top.luot.cho = false; top.luot.khoa = "\(g.loadId)|day"
-            top.luot.c = 3; top.luot.mat = 0
-            top.luot.accessibilityLabel = Chu.T("a_sao", ["n": 3])
-            top.luot.setNeedsDisplay()
-        } else if n > 0 {
+        // màn dạy (Hud.kt của Android): không có thanh sao, giữa hàng nút là chấm tiến độ dạy
+        top.luot.isHidden = !(n > 0 && !day)
+        if n > 0 && !day {
             top.luot.thang = g.winning; top.luot.n = n; top.luot.bay = g.luotBay; top.luot.cho = g.luotCho; top.luot.khoa = "\(g.loadId)|\(n)"
             top.luot.c = g.winning ? min(3, g.stars()) : max(0, min(n, g.sparks)); top.luot.mat = g.lostTaps
             top.luot.accessibilityLabel = g.winning ? Chu.T("a_sao", ["n": top.luot.c]) : Chu.T("a_con", ["a": top.luot.c, "b": n])
             top.luot.setNeedsDisplay()
         }
         bottom.day = day
+        if day { bottom.dots.dots = g.tutorialDots() }
         let b = bottom
         b.undo.pulse = g.undoPulse(); b.reset.pulse = g.resetPulse()
         if g.lacGY != lacGY {
@@ -489,8 +486,9 @@ final class Hud {
             if g.lacGY > 0 && !day && g.canHint() && !het && !UIAccessibility.isReduceMotionEnabled { b.hint.lac() }
         }
         b.undo.enable(g.canUndo()); b.hint.enable(g.canHint())
-        // màn dạy: vẫn đủ ba phím như màn thường, phím chưa dùng được thì tắt; tới bước Lùi lại thì có bàn tay chỉ và quầng sáng
-        b.undo.isHidden = false; b.hint.isHidden = false; b.reset.isHidden = false
+        // màn dạy (base 6 .day #reset{display:none}, Android enable(on, day)): không có Chơi lại, phím chưa dùng được thì ẩn hẳn;
+        // tới bước Lùi lại thì có bàn tay chỉ và quầng sáng
+        b.undo.isHidden = day && !b.undo.isEnabled; b.hint.isHidden = day && !b.hint.isEnabled; b.reset.isHidden = day
         b.reset.enable(!day && g.taps > 0)
         b.undo.tayChi = g.dayTayLui
         let gc = g.goiCon
@@ -608,12 +606,26 @@ final class TopBar: UIView {
 /** Thanh dưới: 3 phím vàng gom giữa, rộng tối đa 248 dp: Lùi lại – Gợi ý – Chơi lại. Màn dạy cũng vậy (bản web 21/12), phím chưa dùng được thì tắt. */
 final class BottomBar: UIView {
     var undo: Phim!, hint: Phim!, reset: Phim!
-    var day = false { didSet { if day != oldValue { setNeedsLayout() } } }
+    var day = false { didSet { if day != oldValue { dots.isHidden = !day; setNeedsLayout() } } }
+    /** Chấm tiến độ của phần dạy, nằm giữa Lùi lại và Gợi ý. */
+    let dots = ChamDay()
     static var cao: CGFloat { dp(74) }
-    func dung() { for v in [undo!, hint!, reset!] { addSubview(v) } }
+    func dung() { for v in [undo!, hint!, reset!] { addSubview(v) }; dots.isHidden = true; addSubview(dots) }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let W = bounds.width, w = min(dp(248), W - dp(28))
+        let W = bounds.width
+        if day {
+            // Android: hàng nút rộng hết màn, Lùi lại · (khoảng trống nặng gấp đôi, có chấm) · Gợi ý
+            let slot = W / 4, y = dp(4)
+            for (v, cx) in [(undo!, slot / 2), (hint!, W - slot / 2)] {
+                let t = v.transform; v.transform = .identity
+                v.frame = CGRect(x: cx - dp(26), y: y + (dp(62) - dp(54)) / 2, width: dp(52), height: dp(54)); v.transform = t
+            }
+            let dw = dots.rong
+            dots.frame = CGRect(x: (W - dw) / 2, y: y + (dp(62) - dp(44)) / 2, width: dw, height: dp(44))
+            return
+        }
+        let w = min(dp(248), W - dp(28))
         let x0 = (W - w) / 2, y = dp(4)
         let o: [Phim?] = [undo, hint, reset]
         let slot = w / CGFloat(o.count)
@@ -623,6 +635,31 @@ final class BottomBar: UIView {
             v.frame = CGRect(x: x0 + slot * CGFloat(i) + (slot - dp(52)) / 2, y: y + (dp(62) - dp(54)) / 2, width: dp(52), height: dp(54))
             v.transform = t
         }
+    }
+}
+
+/** Hàng chấm tiến độ dạy (Hud.kt của Android): xanh đã xong, vàng có quầng là màn đang học, xanh than là chưa tới; tâm cách nhau 30 dp. */
+final class ChamDay: UIView {
+    var dots: [Int] = [] { didSet { if dots != oldValue { setNeedsDisplay() } } }
+    private static let BUOC: CGFloat = 30
+    var rong: CGFloat { dp(14) * 2 + CGFloat(max(1, dots.count)) * dp(ChamDay.BUOC) }
+    override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ rect: CGRect) {
+        guard let g = UIGraphicsGetCurrentContext() else { return }
+        let y = bounds.height / 2, o = dp(14)
+        for (i, st) in dots.enumerated() {
+            let x = o + dp(ChamDay.BUOC / 2) + CGFloat(i) * dp(ChamDay.BUOC)
+            let r = dp(6.5) * (st == 1 ? 1.25 : 1)
+            if st == 1 {
+                let R = min(r + dp(11), y - dp(0.5))
+                let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(255, 196, 84, 216).cgColor, UIColor(255, 196, 84, 0).cgColor] as CFArray, locations: [r / R, 1])!
+                g.drawRadialGradient(gr, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: R, options: [])
+            }
+            UIColor(hex: st == 0 ? "#7FD08A" : st == 1 ? "#FFCF6B" : "#33407A").setFill()
+            g.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+        }
+        accessibilityLabel = "\(dots.firstIndex(of: 1).map { $0 + 1 } ?? dots.count)/\(dots.count)"
     }
 }
 
