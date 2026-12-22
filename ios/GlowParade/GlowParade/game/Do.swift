@@ -24,18 +24,31 @@ enum Do {
         if daInit { return }
         daInit = true
         if choGui { batFirebase() }
-        if debug { print("[Do] Firebase: " + (fb != nil ? "bật" : !choGui ? "người chơi tắt gửi số liệu" : "chưa có Firebase/GoogleService-Info.plist, chỉ ghi console")) }
+        if debug { print("[Do] Firebase: " + (fb != nil ? "bật" : !daHoi ? "chưa hỏi người chơi" : !choGui ? "người chơi tắt gửi số liệu" : "chưa có Firebase/GoogleService-Info.plist, chỉ ghi console")) }
         nguoi("tester", debug ? "1" : "0")
         if ud.object(forKey: "do_t_mo") == nil { ud.set(Date().timeIntervalSince1970, forKey: "do_t_mo") }
     }
-    /** Nơi gửi: nil khi chưa có Firebase, chưa có file cấu hình hoặc người chơi đã tắt gửi số liệu. */
+    /** Nơi gửi: nil khi chưa có Firebase, chưa có file cấu hình hoặc người chơi chưa đồng ý gửi số liệu. */
     private static var fb: NSObject.Type? { daCauHinh && choGui ? NSClassFromString("FIRAnalytics") as? NSObject.Type : nil }
 
     // ---------- người chơi cho gửi số liệu hay không ----------
-    /** Công tắc "Gửi số liệu chơi" trong Cài đặt (App Review 5.1.1(ii): app thu số liệu phải có chỗ để người dùng rút lại). */
-    static var choGui: Bool { Prefs.bool("so_lieu", true) }
-    /** Tắt: ngừng gửi ngay, lần mở app sau không khởi động Firebase. Bật lại: gửi tiếp từ lúc đó. */
+    /**
+     Khoá của phần xin đồng ý gửi số liệu. Đang TẮT (anh Khải chốt 22/12/2026): không hỏi, không có công tắc trong Cài đặt, app luôn gửi số liệu.
+     Đổi thành true là bật cả hai (App Review 5.1.1(ii): được đồng ý rồi mới thu, và phải có chỗ rút lại):
+     bảng hỏi lúc mở app lần đầu (GameController.hoiSoLieu) và công tắc "Gửi số liệu chơi" trong Cài đặt.
+     */
+    static let XIN_DONG_Y = false
+    /** Người chơi đã trả lời chưa. */
+    static var daHoi: Bool { !XIN_DONG_Y || Prefs.has("so_lieu") }
+    /** Người chơi đồng ý gửi số liệu. Chưa hỏi thì coi như chưa đồng ý. */
+    static var choGui: Bool { !XIN_DONG_Y || Prefs.bool("so_lieu", false) }
+    /** Sự kiện xảy ra trước khi người chơi trả lời: chỉ giữ trong bộ nhớ, đồng ý thì gửi, từ chối thì xoá. */
+    private static var cho: [(String, [String: Any])] = []
+    /** Thuộc tính người chơi của lần mở này, để đặt lại khi được đồng ý. */
+    private static var tt: [String: String?] = [:]
+    /** Từ chối hoặc tắt: ngừng gửi ngay, lần mở app sau không khởi động Firebase. Đồng ý hoặc bật lại: gửi từ lúc đó. */
     static func datChoGui(_ b: Bool) {
+        let giu = cho; cho = []
         Prefs.set("so_lieu", b)
         if b { batFirebase() }
         if daCauHinh, let f = NSClassFromString("FIRAnalytics") {
@@ -44,8 +57,8 @@ enum Do {
                 unsafeBitCast(method_getImplementation(m), to: (@convention(c) (AnyClass, Selector, ObjCBool) -> Void).self)(f, sel, ObjCBool(b))
             }
         }
-        if b { nguoi("tester", debug ? "1" : "0") }
-        if debug { print("[Do] gửi số liệu: \(b ? "bật" : "tắt")") }
+        if debug { print("[Do] gửi số liệu: \(b ? "bật, gửi \(giu.count) sự kiện đang giữ" : "tắt, bỏ \(giu.count) sự kiện đang giữ")") }
+        if b { for (k, v) in tt { guiNguoi(k, v) }; for (ten, m) in giu { gui(ten, m) } }
     }
     private static var daCauHinh = false
     /** FirebaseApp.configure() nếu có Firebase và có file cấu hình. */
@@ -80,6 +93,9 @@ enum Do {
         #if DEBUG
         if name == "game_open" || name == "notification_open" { NSLog("[Do] %@ %@", name, "\(m)") }   // print mất khi app được mở từ thông báo, nhật ký hệ thống thì còn
         #endif
+        if daHoi { gui(name, m) } else if cho.count < 100 { cho.append((name, m)) }
+    }
+    private static func gui(_ name: String, _ m: [String: Any]) {
         guard let f = fb else { return }
         let sel = NSSelectorFromString("logEventWithName:parameters:")
         if f.responds(to: sel) { f.perform(sel, with: name, with: m as NSDictionary) }
@@ -88,6 +104,10 @@ enum Do {
     /** Thuộc tính người chơi (gắn vào mọi sự kiện sau đó). */
     static func nguoi(_ k: String, _ v: String?) {
         if debug { print("[Do] user_property \(k)=\(v ?? "nil")") }
+        tt.updateValue(v, forKey: k)
+        guiNguoi(k, v)
+    }
+    private static func guiNguoi(_ k: String, _ v: String?) {
         guard let f = fb else { return }
         let sel = NSSelectorFromString("setUserPropertyString:forName:")
         if f.responds(to: sel) { f.perform(sel, with: v as NSString?, with: k as NSString) }

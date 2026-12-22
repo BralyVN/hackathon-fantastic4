@@ -331,6 +331,26 @@ enum Cards {
         ])
     }
 
+    // MARK: - Xin đồng ý gửi số liệu
+
+    /** Bảng hỏi lúc mở app lần đầu (App Review 5.1.1(ii), 5.1.2(i)): thu gì, để làm gì, gửi cho ai; hai nút to bằng nhau và đường tới trang chính sách. */
+    static func xinSoLieu(_ traLoi: @escaping (Bool) -> Void) -> UIView {
+        let link = UIButton(type: .system)
+        link.setAttributedTitle(NSAttributedString(string: Chu.T("cd_bm"), attributes: [.font: CaiDat.dam(14.5, .semibold), .foregroundColor: CaiDat.VANG,
+                                                                                       .underlineStyle: NSUnderlineStyle.single.rawValue]), for: .normal)
+        link.addAction(UIAction { [weak link] _ in LienKet.mo(LienKet.BAO_MAT, tu: link?.window) }, for: .touchUpInside)
+        link.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let the = Ui.card(Chu.T("sl_t"), [
+            Ui.text(16, bold: true, color: Ui.CARD_TEXT, center: true, Chu.T("sl_b")),
+            Ui.text(14.5, color: Ui.CARD_SOFT, center: true, Chu.T("sl_n")),
+            Ui.nut(Chu.T("sl_co"), chinh: true) { traLoi(true) },
+            Ui.nut(Chu.T("sl_khong"), chinh: false) { traLoi(false) },
+            link,
+        ])
+        the.stack.setCustomSpacing(dp(2), after: the.stack.arrangedSubviews[the.stack.arrangedSubviews.count - 2])
+        return the
+    }
+
     // MARK: - Coming Soon
 
     /**
