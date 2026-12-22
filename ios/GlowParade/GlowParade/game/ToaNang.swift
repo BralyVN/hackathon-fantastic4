@@ -61,6 +61,8 @@ final class ToaNang: UIView {
     private var kin: (() -> Void)?
     /** Bước: 0 đang loang kín · 1 vừa kín, chờ khung kín lên màn hình rồi gọi kin · 2 giữ kín tới khi cảnh mới vẽ mượt · 3 đang mở ra. */
     private var buocN = 0, muot = 0, giuTu: CFTimeInterval = 0
+    /** Cảnh mới đã sẵn sàng chưa (nền của nó vẽ ở luồng phụ). Chưa thì cứ giữ kín, hạt sáng vẫn bay. */
+    var choCanh: () -> Bool = { true }
     /** Thời gian đã giữ kín: chỉ làm hạt sáng bay tiếp, để lớp sáng không đứng hình. */
     private var giu: CGFloat = 0
 
@@ -87,15 +89,20 @@ final class ToaNang: UIView {
             #if DEBUG
             let dau = CACurrentMediaTime()
             #endif
+            #if DEBUG
+            DoKhuc.viec("dựng cảnh") { k?() }; DoKhuc.dungThe()
+            #else
             k?()
+            #endif
             buocN = k == nil ? 3 : 2; giuTu = CACurrentMediaTime(); truoc = 0
             #if DEBUG
             if k != nil { NSLog("GlowParade ToaNang: dựng cảnh %.0f ms", (giuTu - dau) * 1000) }
             #endif
         case 2:
-            muot = d > 0 && d < 0.034 ? muot + 1 : 0
+            let co = choCanh()
+            muot = co && d > 0 && d < 0.034 ? muot + 1 : 0
             giu += CGFloat(min(d, 1 / 30.0)); capNhat(t)
-            if muot >= 2 || CACurrentMediaTime() - giuTu > 0.5 {
+            if muot >= 2 || CACurrentMediaTime() - giuTu > (co ? 0.5 : 1.5) {
                 buocN = 3
                 #if DEBUG
                 NSLog("GlowParade ToaNang: giữ kín %.0f ms", (CACurrentMediaTime() - giuTu) * 1000)

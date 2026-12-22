@@ -66,9 +66,10 @@ final class Kit {
 
     /** Ảnh kit/k.webp. Một số tên là biến thể của bản Android: "_t" (cắt sát), "ff?m" (đom đóm nhạt), "xnha"/"xchoi". */
     func img(_ k: String) -> UIImage? {
-        lock.lock(); defer { lock.unlock() }
-        if let i = cache[k] { return i }
-        if miss.contains(k) { return nil }
+        lock.lock(); let co = cache[k], thieu = miss.contains(k); lock.unlock()
+        if let i = co { return i }
+        if thieu { return nil }
+        // giải nén ngoài khoá: luồng phụ đang nạp ảnh lớn thì luồng chính vẫn lấy được ảnh khác, không phải đứng chờ
         // badges61() / Assets.veDd của bản Android: ảnh đom đóm dd{màu}{mặt} vẽ lại bằng Dom61 (cánh xoè 0,65), khung 210×204
         var i = Kit.laDd(k) ? Kit.veDd(k) : Kit.laFf(k) ? Kit.veFf(k) : Res.image("kit/\(k).webp")
         if i == nil {
@@ -78,6 +79,8 @@ final class Kit {
         }
         // giải nén sẵn để lúc vẽ không phải giải mã lại
         if let x = i { i = x.decoded() }
+        lock.lock(); defer { lock.unlock() }
+        if let x = cache[k] { return x }
         if let x = i { cache[k] = x } else { miss.insert(k) }
         return i
     }

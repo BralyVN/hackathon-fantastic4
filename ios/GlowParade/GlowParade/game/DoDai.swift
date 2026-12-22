@@ -57,4 +57,48 @@ final class DoDai: NSObject {
         return kq == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
     }
 }
+
+/**
+ Đo từng khung quãng thắng màn (chỉ bản Debug, cờ -doKhuc 1): từ lúc đàn cuối về nhà tới 1,8 giây sau khi dựng thẻ thắng.
+ Ghi Documents/khuc-thang.txt: các khung chậm hơn 22 ms (giây:ms) và thời gian từng việc nặng trên luồng chính.
+ */
+final class DoKhuc: NSObject {
+    static let bat = UserDefaults.standard.bool(forKey: "doKhuc")
+    static let shared = DoKhuc()
+    private var link: CADisplayLink?, t0: CFTimeInterval = 0, last: CFTimeInterval = 0, man = 0, n = 0, het: CFTimeInterval = 0
+    private var cham: [String] = [], viec: [String] = [], tong: Double = 0
+
+    static func batDau(_ man: Int) { if bat { shared.mo(man) } }
+    /** Chạy một việc và ghi lại nó mất bao lâu trên luồng chính. */
+    @discardableResult static func viec<T>(_ ten: String, _ f: () -> T) -> T {
+        guard bat, Thread.isMainThread, shared.link != nil else { return f() }
+        let a = CACurrentMediaTime(), r = f(), d = (CACurrentMediaTime() - a) * 1000
+        if d >= 1.5 { shared.viec.append(String(format: "%@ %.2f:%.0f", ten, a - shared.t0, d)) }
+        return r
+    }
+    /** Như viec nhưng chỉ ghi khi quá 9 ms (việc chạy mỗi khung). */
+    static func nang(_ ten: String, _ a: CFTimeInterval) {
+        guard bat, shared.link != nil else { return }
+        let d = (CACurrentMediaTime() - a) * 1000
+        if d > 9 { shared.viec.append(String(format: "%@ %.2f:%.0f", ten, a - shared.t0, d)) }
+    }
+    static func dungThe() { if bat { shared.het = CACurrentMediaTime() + 1.8 } }
+
+    private func mo(_ m: Int) {
+        link?.invalidate(); man = m; n = 0; cham = []; viec = []; tong = 0; last = 0; t0 = CACurrentMediaTime(); het = t0 + 6
+        let l = CADisplayLink(target: self, selector: #selector(nhip(_:))); l.add(to: .main, forMode: .common); link = l
+    }
+    @objc private func nhip(_ l: CADisplayLink) {
+        let t = l.timestamp
+        if last > 0 { n += 1; let d = t - last; if d > 0.022 { cham.append(String(format: "%.2f:%.0f", last - t0, d * 1000)); tong += d - 1 / 60.0 } }
+        last = t
+        guard t > het else { return }
+        link?.invalidate(); link = nil
+        let dong = String(format: "màn %d | %d khung | khựng tổng %.0f ms | khung chậm [%@] | việc [%@]\n", man + 1, n, tong * 1000, cham.joined(separator: " "), viec.joined(separator: " · "))
+        print("doKhuc", dong, terminator: "")
+        if let f = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("khuc-thang.txt") {
+            if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(dong.data(using: .utf8)!); h.closeFile() } else { try? dong.write(to: f, atomically: true, encoding: .utf8) }
+        }
+    }
+}
 #endif

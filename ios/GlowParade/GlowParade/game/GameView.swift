@@ -259,7 +259,12 @@ final class GameView: UIView {
         dong.layer.contentsFormat = .RGBA8Uint
         // vẽ 3x tốn gấp đôi 2x: cho hệ thống dựng hình ở luồng khác để luồng chính kịp 60 khung/giây (-adl 1: tắt để đo)
         dong.layer.drawsAsynchronously = !UserDefaults.standard.bool(forKey: "adl")
-        dong.ve = { [weak self] g in self?.veKhung(g) }
+        dong.ve = { [weak self] g in
+            #if DEBUG
+            let kd = CACurrentMediaTime(); defer { DoKhuc.nang("vẽ bàn", kd) }
+            #endif
+            self?.veKhung(g)
+        }
         addSubview(dong)
         // dong vẽ trước (xếp hàng quầng), rồi hai lớp quầng vẽ theo hàng đó; thứ tự hiện do zPosition
         for (v, z) in [(quangD, -1), (quangT, 1)] as [(Ve, CGFloat)] {
@@ -1517,6 +1522,7 @@ final class GameView: UIView {
     @objc private func frame(_ l: CADisplayLink) {
         #if DEBUG
         doKhung(l)
+        let kd = CACurrentMediaTime(); defer { DoKhuc.nang("khung bàn", kd) }
         #endif
         var dt = lastTs == 0 ? 0 : min(0.05, l.timestamp - lastTs)
         #if DEBUG
@@ -1595,6 +1601,10 @@ final class GameView: UIView {
                 ketLuot("win")
                 if chamDiem { progress.td.thang(ban, cham: taps, goi: goiN) }
                 over = true; winT = 0; cue = -1
+                CanhThang.hamNong(kit: kit, li: li)
+                #if DEBUG
+                DoKhuc.batDau(li)
+                #endif
                 host?.say(Chu.T("vehet"), warn: false)
                 let i = li, id = loadId
                 after(0.55) { [weak self] in if self?.li == i && self?.loadId == id { self?.sfx.play("thang") } }
