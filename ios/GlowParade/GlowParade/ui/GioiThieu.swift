@@ -87,7 +87,7 @@ final class GioiThieu: UIView {
         for v in [duoiV, trenV] { v.isUserInteractionEnabled = false; v.backgroundColor = .clear }
         canhV.addSubview(duoiV)
         fx.isOpaque = false; fx.backgroundColor = .clear; fx.isUserInteractionEnabled = false
-        fx.tiLe = min(UIScreen.main.scale, 2)
+        fx.tiLe = Net.sc
         fx.layer.contentsFormat = .RGBA8Uint
         fx.ve = { [weak self] g in self?.veFx(g) }
         canhV.addSubview(fx); canhV.addSubview(trenV)

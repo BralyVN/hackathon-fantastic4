@@ -56,12 +56,12 @@ final class CanhThang: UIView {
         quangNha[0].contents = CanhThang.quang("#ffb443", 256); quangNha[1].contents = CanhThang.quang("#ffbf45", 256)
         for l in [nang] + quangNha { l.compositingFilter = "plusL"; l.opacity = 0 }
         layer.addSublayer(nang)
-        let sc = min(UIScreen.main.scale, 2)
+        let sc = Net.sc
         for v in [troiDong, truoc] + bui {
             v.isOpaque = false; v.backgroundColor = .clear; v.tiLe = sc; v.isUserInteractionEnabled = false
             v.layer.contentsFormat = .RGBA8Uint   // không cần dải màu rộng: bộ đệm nhỏ một nửa, tô nhanh hơn
         }
-        troiDong.tiLe = min(sc, 1.5)   // trời toàn đốm mờ, không cần nét bằng đom đóm
+        troiDong.tiLe = min(sc, 2)   // trời toàn đốm mờ, không cần nét bằng đom đóm
         addSubview(troiDong)
         layer.addSublayer(datL)
         layer.addSublayer(nhaL)
@@ -195,7 +195,7 @@ final class CanhThang: UIView {
         8: ["#ae6251", "#6b3548", "#341c37", "#1d112b"]]
 
     private func renderer(_ w: CGFloat, _ h: CGFloat) -> UIGraphicsImageRenderer {
-        let f = UIGraphicsImageRendererFormat(); f.scale = min(UIScreen.main.scale, 2); f.opaque = false; f.preferredRange = .standard
+        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
         return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f)
     }
 
@@ -559,7 +559,7 @@ final class CanhThang: UIView {
         let key = "\(k)@\(Int(w * 10))x\(Int(h * 10))"
         if let i = anh[key] { return i }
         guard let src = src, w >= 1, h >= 1 else { return nil }
-        let f = UIGraphicsImageRendererFormat(); f.scale = min(UIScreen.main.scale, 2); f.opaque = false; f.preferredRange = .standard
+        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
         let i = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f).image { _ in src.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }
         anh[key] = i; return i
     }

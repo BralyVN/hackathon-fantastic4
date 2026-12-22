@@ -761,7 +761,7 @@ final class ChamDay: UIView {
     private var pd: CGFloat { (UIScreen.main.bounds.width * 0.039).clamped(11, 17) }
     /** Bề ngang hàng chấm (thêm lề cho quầng của chấm đang học). */
     var rong: CGFloat { let n = CGFloat(max(1, dots.count)); return n * pd + (n - 1) * pd * 1.24 + 2 * ChamDay.LE }
-    private static let LE: CGFloat = 14
+    private static let LE: CGFloat = 18
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ rect: CGRect) {
@@ -773,7 +773,7 @@ final class ChamDay: UIView {
             case 1:
                 let r = d * 1.32 / 2
                 // box-shadow 0 0 4px 1px #ffb52d, 0 0 5px 7px #ffbc43eb, 0 0 12px 7px #ffac3080
-                let R = r + 7 + 8
+                let R = min(r + 7 + 8, y, ChamDay.LE + d / 2)   // không vượt khung, nếu không quầng bị cắt thành ô vuông
                 let q = CGGradient(colorsSpace: cs, colors: ["#ebffbc43", "#ebffbc43", "#80ffac30", "#00ffac30"].map { UIColor(hex: $0).cgColor } as CFArray,
                                    locations: [0, (r + 4.5) / R, (r + 9) / R, 1])!
                 g.drawRadialGradient(q, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: R, options: [])

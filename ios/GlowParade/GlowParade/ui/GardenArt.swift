@@ -261,7 +261,7 @@ final class GardenArt {
         nhoAnh("nho|\(k)") {
             guard let h = mon(k) else { return nil }
             let n: CGFloat = 200, z = n / 2 * 1.04
-            let f = UIGraphicsImageRendererFormat(); f.scale = 2; f.opaque = false
+            let f = UIGraphicsImageRendererFormat(); f.scale = 3; f.opaque = false
             return UIGraphicsImageRenderer(size: CGSize(width: n, height: n), format: f).image { ctx in
                 let g = ctx.cgContext
                 g.translateBy(x: n / 2, y: n / 2 + 2)

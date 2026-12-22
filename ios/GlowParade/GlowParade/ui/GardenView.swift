@@ -45,7 +45,7 @@ final class GardenKhu: UIView {
         ngayL.mask = matNaL
         // lớp nền đứng yên phần lớn thời gian: đệm thành ảnh để lúc cuộn chỉ việc dời đi
         nenL.shouldRasterize = true
-        nenL.rasterizationScale = 2
+        nenL.rasterizationScale = Net.sc
         nenL.backgroundColor = UIColor(11, 20, 32).cgColor
         if p > 0 {
             // đáy khu này mờ dần 72 dp để lộ trời của khu bên dưới (mask-image của bản web)

@@ -19,8 +19,8 @@ enum DuongTG {
         6: NW(sky: ["#070e29", "#16254a", "#284c67"].map(ui), hill: ui("#1a3350"), ground: ["#152e45", "#112f38", "#0c2031"].map(hx), tone: [0.48, 0.53, 0.70], path: [0.57, 0.57, 0.74]),
         8: NW(sky: ["#120c30", "#2d1c4c", "#854451"].map(ui), hill: ui("#562e49"), ground: ["#43272f", "#3f242e", "#291e2f"].map(hx), tone: [0.61, 0.53, 0.62], path: [0.55, 0.49, 0.55]),
     ]
-    /** pathFinishes[0].shade: nhuộm đêm cho đường cát Màn 1–20. */
-    static let CAT_DEM: [CGFloat] = [0.61, 0.59, 0.68]
+    /** Nhuộm đêm cho đường cát Màn 1–20, đo theo ảnh chụp bản Android chạy song song (cát ngả hồng ấm). */
+    static let CAT_DEM: [CGFloat] = [0.704, 0.666, 0.81]
     /** mau.dat của TGOI: [màu phủ, phủ bao nhiêu, làm sáng bao nhiêu] cho ảnh mặt đất của từng thế giới. */
     static let MAU_DAT: [Int: (String, CGFloat, CGFloat)] = [2: ("#E2C48A", 0.94, 0.46), 4: ("#EBA3C6", 0.94, 0.40), 6: ("#2E6B58", 0.60, 0), 8: ("#E0A860", 0.94, 0.40)]
 
@@ -192,8 +192,8 @@ enum DuongTG {
     private static func veCat(_ g: CGContext, _ L: Level, _ li: Int, _ mask: CGPath, _ mu: CGPath, _ inv: CGPath, _ v: CGRect, _ u: CGFloat, _ lop: () -> Lop, _ size: CGSize, _ ngay: Bool) {
         var r = RndW(861 + li)
         let x0 = v.minX, y0 = v.minY, x1 = v.maxX, y1 = v.maxY
-        // lớp dưới: viền cỏ sẫm quanh đường (không nhuộm đêm)
-        let b = lop(); b.c.addPath(mu); b.c.setStrokeColor(hx("#445e37")); b.c.setLineWidth(0.13); b.c.strokePath(); b.dan(size)
+        // lớp dưới: viền cỏ sẫm quanh đường (nhuộm đêm cùng đường cát, như Android)
+        let b = lop(); b.c.addPath(mu); b.c.setStrokeColor(hx("#445e37")); b.c.setLineWidth(0.13); b.c.strokePath(); if !ngay { b.nhan(CAT_DEM) }; b.dan(size)
         // mặt cát
         let p = lop(), c = p.c
         c.saveGState(); c.addPath(mask); c.clip()
@@ -205,8 +205,8 @@ enum DuongTG {
             else { oval(c, x, y, 0.011 + 0.05 * s, 0.008 + 0.022 * s, j % 3 != 0 ? "#9c5f483b" : "#fff1b56e", r.f() - 0.5) }
         }
         // bóng trong ở mép (cát lún xuống cỏ)
-        c.setShadow(offset: .zero, blur: 0.125 * u, color: hx("#783e2e")); c.setFillColor(hx("#000000"))
-        c.addPath(inv); c.fillPath(using: .evenOdd)
+        c.setShadow(offset: .zero, blur: 0.2 * u, color: hx("#783e2e")); c.setFillColor(hx("#000000"))
+        for _ in 0..<2 { c.addPath(inv); c.fillPath(using: .evenOdd) }
         c.restoreGState()
         // khóm cỏ và sỏi nhỏ ở mép giáp tường
         func open(_ x: Int, _ y: Int) -> Bool { x >= 0 && x < L.W && y >= 0 && y < L.H && !L.wall[x + y * L.W] }

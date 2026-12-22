@@ -70,12 +70,12 @@ final class ManTai: UIView {
         }
         nang.contents = CanhThang.quang("#ffad55", 256); nang.compositingFilter = "plusL"; nang.opacity = 0
         layer.addSublayer(nang)
-        let sc = min(UIScreen.main.scale, 2)
+        let sc = Net.sc
         for v in [sau, truoc, loe, dongHo] {
             v.isOpaque = false; v.backgroundColor = .clear; v.tiLe = sc; v.isUserInteractionEnabled = false
             v.layer.contentsFormat = .RGBA8Uint
         }
-        sau.tiLe = min(sc, 1.5)
+        sau.tiLe = min(sc, 2)
         addSubview(sau)
         vuonL.contents = ManTai.ANH["vuon"]?.cgImage; vuonL.contentsGravity = .resize
         layer.addSublayer(vuonL)
@@ -307,7 +307,7 @@ final class ManTai: UIView {
         let key = "\(k)@\(Int(w * 10))x\(Int(h * 10))"
         if let i = anh[key] { return i }
         guard let src = src, w >= 1, h >= 1 else { return nil }
-        let f = UIGraphicsImageRendererFormat(); f.scale = min(UIScreen.main.scale, 2); f.opaque = false; f.preferredRange = .standard
+        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
         let i = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f).image { _ in src.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }
         anh[key] = i; return i
     }

@@ -12,6 +12,12 @@ enum Dom61 {
 
     /** "#rrggbb" hoặc "#rrggbbaa" (kiểu CSS, alpha ở cuối). */
     static func c(_ s: String) -> CGColor {
+        if let m = ccache[s] { return m }
+        let m = doc(s); ccache[s] = m; return m
+    }
+    /** Hàm vẽ gọi lại cùng những mã màu này mỗi khung hình: đọc một lần rồi nhớ. */
+    private static var ccache = [String: CGColor]()
+    private static func doc(_ s: String) -> CGColor {
         let h = Array(s.hasPrefix("#") ? String(s.dropFirst()) : s)
         func b(_ i: Int) -> CGFloat { CGFloat(Int(String(h[i..<i + 2]), radix: 16) ?? 0) / 255 }
         return CGColor(colorSpace: space, components: [b(0), b(2), b(4), h.count >= 8 ? b(6) : 1])!
@@ -19,9 +25,14 @@ enum Dom61 {
     private static func alpha(_ col: CGColor, _ a: CGFloat) -> CGColor { col.copy(alpha: a) ?? col }
 
     enum To { case mau(CGColor), lin(CGFloat, CGFloat, CGFloat, CGFloat, [CGColor]), rad(CGFloat, CGFloat, CGFloat, [CGColor]) }
-    private static var gcache = [String: CGGradient]()
+    private static var gcache = [[UInt32]: CGGradient]()
     private static func grad(_ cs: [CGColor]) -> CGGradient {
-        let key = cs.map { $0.components!.map { String(format: "%.3f", $0) }.joined(separator: ",") }.joined(separator: "|")
+        // khoá là màu gói vào số nguyên: ghép chuỗi ở đây từng tốn 7% một nhân mỗi khung hình (đo 22/12 trên XS)
+        let key: [UInt32] = cs.map { m in
+            guard let q = m.components, q.count >= 4 else { return 0 }
+            func b(_ v: CGFloat) -> UInt32 { UInt32(min(255, max(0, (v * 255).rounded()))) }
+            return b(q[0]) << 24 | b(q[1]) << 16 | b(q[2]) << 8 | b(q[3])
+        }
         if let g = gcache[key] { return g }
         let n = cs.count, loc: [CGFloat] = (0..<n).map { n == 1 ? 0 : CGFloat($0) / CGFloat(n - 1) }
         let g = CGGradient(colorsSpace: space, colors: cs as CFArray, locations: loc)!
@@ -57,8 +68,21 @@ enum Dom61 {
     static func shine(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ col: CGColor, _ strength: CGFloat = 1) {
         if strength <= 0.002 || r <= 0 { return }
         g.saveGState(); g.setBlendMode(.plusLighter); g.setAlpha(min(1, max(0, strength)))
-        g.drawRadialGradient(grad([alpha(col, 0xbf / 255.0), alpha(col, 0x45 / 255.0), alpha(col, 0)]), startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: r, options: [])
+        g.draw(quang(col), in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
         g.restoreGState()
+    }
+    /** Quầng tròn màu col vẽ sẵn (hình đối xứng nên không cần lật trục): dán ảnh nhẹ hơn tô dải màu tròn mỗi khung hình. */
+    private static var qcache = [UInt32: CGImage]()
+    private static func quang(_ col: CGColor) -> CGImage {
+        let q = col.components ?? [1, 1, 1, 1]
+        let k = q.prefix(3).reduce(UInt32(0)) { $0 << 8 | UInt32(min(255, max(0, ($1 * 255).rounded()))) }
+        if let i = qcache[k] { return i }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; f.preferredRange = .standard
+        let i = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128), format: f).image { r in
+            let o = CGPoint(x: 64, y: 64)
+            r.cgContext.drawRadialGradient(grad([alpha(col, 0xbf / 255.0), alpha(col, 0x45 / 255.0), alpha(col, 0)]), startCenter: o, startRadius: 0, endCenter: o, endRadius: 64, options: [])
+        }.cgImage!
+        qcache[k] = i; return i
     }
     /** Ánh loé bốn cánh. */
     static func glint(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ col: CGColor, a: CGFloat = 1) {

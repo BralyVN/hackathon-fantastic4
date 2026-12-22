@@ -1,5 +1,32 @@
 // Ảnh (assets/kit, assets/vuon...), âm thanh (assets/am) và danh sách màn (assets/levels.json).
 import UIKit
+
+/** Độ phân giải vẽ chung của cả app: đúng số điểm ảnh thật của máy (iPhone 3x thì vẽ 3x). Trước 22/12 chặn ở 2x nên hình bị kéo giãn, trông mờ. */
+enum Net {
+    static let sc: CGFloat = {
+        #if DEBUG
+        let n = UserDefaults.standard.double(forKey: "net")   // -net 2: vẽ ở 2x để so sánh độ nét và hiệu năng
+        if n > 0 { return min(UIScreen.main.scale, CGFloat(n)) }
+        #endif
+        return UIScreen.main.scale
+    }()
+    /** Độ phân giải của lớp chuyển động trong màn chơi (đèn, đàn, hạt): vẽ lại mỗi khung hình nên tốn nhất.
+        Máy từ iPhone 11 trở về trước vẽ ở 2x: XS chơi 30 phút ở 3x nóng máy tụt còn 45–50 khung/giây (đo 22/12). Nền và giao diện vẫn 3x. */
+    static let dong: CGFloat = {
+        #if DEBUG
+        let n = UserDefaults.standard.double(forKey: "netDong")   // -netDong 2 hoặc 3: ép để so sánh
+        if n > 0 { return min(sc, CGFloat(n)) }
+        #endif
+        return mayCu ? min(sc, 2) : sc
+    }()
+    /** iPhone 11 (iPhone12,x) trở về trước. Máy ảo và iPad tính là máy mới. */
+    private static let mayCu: Bool = {
+        var u = utsname(); uname(&u)
+        let ten = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        guard ten.hasPrefix("iPhone"), let doi = Int(ten.dropFirst(6).prefix { $0.isNumber }) else { return false }
+        return doi <= 12
+    }()
+}
 import AVFoundation
 
 /** Một màn trong levels.json. tay: màn dạy luật (không giới hạn lượt chạm). */

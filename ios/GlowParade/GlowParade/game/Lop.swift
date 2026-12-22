@@ -629,7 +629,9 @@ final class Lop {
             co = size; ml.drawableSize = size
             let w = Int(size.width), h = Int(size.height)
             E = tex(w, h)
-            M = (1...6).compactMap { tex(w >> $0, h >> $0) }
+            // các lớp loá giữ cỡ như lúc vẽ ở 2x, để bề rộng quầng không co lại theo độ phân giải
+            let w2 = Int(view.bounds.width * 2), h2 = Int(view.bounds.height * 2)
+            M = (1...6).compactMap { tex(max(1, w2 >> $0), max(1, h2 >> $0)) }
         }
         guard let E = E, M.count == 6 else { return }
         if cho.wait(timeout: .now()) == .timedOut { boQua += 1; return }
@@ -730,12 +732,12 @@ final class LopView: UIView {
         metal.isOpaque = false
         metal.framebufferOnly = true
         metal.maximumDrawableCount = 3
-        contentScaleFactor = min(UIScreen.main.scale, 2)
+        contentScaleFactor = Net.dong
     }
     required init?(coder: NSCoder) { fatalError() }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        let s = min(UIScreen.main.scale, 2)
+        let s = Net.dong
         if contentScaleFactor != s { contentScaleFactor = s }
     }
 }

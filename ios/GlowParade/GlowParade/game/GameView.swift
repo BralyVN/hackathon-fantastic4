@@ -140,6 +140,8 @@ final class GameView: UIView {
 
     // ảnh quầng sáng tròn dùng chung
     private lazy var dots: [UIImage] = LIT.map { GameView.radial($0, 96) }
+    /** Quầng quanh đèn chưa bật: trải rộng hơn dots, để màu lộ ra ngoài thân đèn. */
+    private lazy var quangCho: [UIImage] = LIT.map { GameView.radial($0, 96, al: [0.55, 0.46, 0.18, 0], loc: [0, 0.42, 0.72, 1]) }
     private lazy var warm = GameView.radial(UIColor(255, 196, 110), 160)
     private lazy var white = GameView.radial(.white, 64)
     private lazy var gold = GameView.radial(UIColor(255, 216, 106), 96)
@@ -212,7 +214,7 @@ final class GameView: UIView {
     /** Chỉnh màu toàn cảnh của lớp ghép LOP (SD.ghepF): cả cảnh nhân toi·tm, mép màn ngả về màu vc (tối góc).
      *  Lúc thắng toi giảm, tối góc nhẹ đi. Nằm dưới lớp hạt nên hạt không bị chỉnh, như web. */
     private let chinhL = CAGradientLayer()
-    private var chinhNang: CGFloat = -1
+    private var chinhNang: CGFloat = -1, chinhBo: ChinhMau?
     /** Không khí (drawBeams, drawAir của web): 2 cột ánh trăng xiên và 3 dải sương trôi, cộng sáng. Hạt bay theo thế giới vẽ trên dong (veKhi). */
     private let cotL = [CALayer(), CALayer()], suongL = [CALayer(), CALayer(), CALayer()]
     private lazy var chamTrang = GameView.radial(UIColor(222, 233, 255), 64)
@@ -225,22 +227,26 @@ final class GameView: UIView {
         isOpaque = true
         contentMode = .redraw
         isMultipleTouchEnabled = false
-        // vẽ ở tối đa 2x cho nhẹ máy (ảnh nền vẫn nét)
+        // vẽ đúng độ phân giải của máy như bản Android, máy đời cũ thì 2x cho nhẹ (Net.dong)
         nenL.contentsGravity = .resize
         layer.addSublayer(nenL)
         dong.isOpaque = false; dong.backgroundColor = .clear; dong.isUserInteractionEnabled = false
-        dong.tiLe = min(UIScreen.main.scale, 2); dong.contentMode = .redraw
+        dong.tiLe = Net.dong; dong.contentMode = .redraw
         dong.layer.contentsFormat = .RGBA8Uint
+        // vẽ 3x tốn gấp đôi 2x: cho hệ thống dựng hình ở luồng khác để luồng chính kịp 60 khung/giây (-adl 1: tắt để đo)
+        dong.layer.drawsAsynchronously = !UserDefaults.standard.bool(forKey: "adl")
         dong.ve = { [weak self] g in self?.veKhung(g) }
         addSubview(dong)
         // dong vẽ trước (xếp hàng quầng), rồi hai lớp quầng vẽ theo hàng đó; thứ tự hiện do zPosition
         for (v, z) in [(quangD, -1), (quangT, 1)] as [(Ve, CGFloat)] {
             v.isOpaque = false; v.backgroundColor = .clear; v.isUserInteractionEnabled = false; v.contentMode = .redraw
-            v.tiLe = 1; v.layer.contentsFormat = .RGBA8Uint
+            // lớp dưới toàn quầng to và nhoè: vẽ nửa độ phân giải nhìn như cũ mà CPU chỉ tô 1/4 số điểm ảnh; lớp trên có hạt nhỏ nên giữ 1x
+            v.tiLe = z < 0 ? GameView.QD : 1; v.layer.contentsFormat = .RGBA8Uint
             v.layer.compositingFilter = "plusL"; v.layer.zPosition = z
             addSubview(v)
         }
         nenL.zPosition = -2
+        vatL.zPosition = -0.5; layer.addSublayer(vatL)
         quangD.ve = { [weak self] g in if let s = self { s.veQuang(g, s.hangD) } }
         quangT.ve = { [weak self] g in if let s = self { s.veQuang(g, s.hangT) } }
         // hết đốm: cảnh ngả xám (độ bão hoà giảm 75% như web), nằm dưới lớp hạt nên hạt vẫn giữ màu
@@ -258,6 +264,71 @@ final class GameView: UIView {
         for l in suongL { l.contents = GameView.suongAnh.cgImage; l.compositingFilter = "plusL"; l.zPosition = 1.25; l.opacity = 0.05; layer.addSublayer(l) }
         layer.addSublayer(lopDay.goc)
         bongV.layer.zPosition = 5; addSubview(bongV)
+    }
+
+    // ---------- lớp vật đứng yên ----------
+    /** Nhà, đèn (kèm bóng chân), mạng nhện: mỗi ảnh một lớp nằm dưới dong, chip đồ hoạ tự ghép. Vẽ chung vào dong thì mỗi khung hình CPU
+        phải tô lại từng ấy điểm ảnh dù chúng đứng yên, máy nóng (đo 22/12 trên XS). veKhung ghi vào hangV, xepVat đưa lên lớp.
+        Vật nào đè lên thứ dong đã vẽ trước nó (cổng, vòng nấm, hoa: danh sách truoc) thì vẫn vẽ vào dong để giữ đúng thứ tự che nhau. */
+    private let vatL = CALayer()
+    private var vatC: [CALayer] = []
+    private var hangV: [(CGImage, CGSize, CGAffineTransform, CGFloat)] = []
+    /** Ma trận của dong lúc bắt đầu khung: đổi toạ độ đang vẽ về điểm màn hình. */
+    private var gocV = CGAffineTransform.identity
+    private var truoc: [CGRect] = []
+    private var tach = false
+    #if DEBUG
+    private let khongTach = UserDefaults.standard.bool(forKey: "khongTach")   // -khongTach 1: vẽ hết vào dong như cũ, để so sánh
+    #else
+    private let khongTach = false
+    #endif
+    private static let QD: CGFloat = {
+        #if DEBUG
+        let n = UserDefaults.standard.double(forKey: "quangD")   // -quangD 1: như cũ, để so sánh
+        if n > 0 { return CGFloat(n) }
+        #endif
+        return 0.5
+    }()
+    private func diem(_ g: CGContext) -> CGAffineTransform { g.ctm.concatenating(gocV.inverted()) }
+    /** Ghi nhận dong vừa vẽ một thứ chiếm khung r (toạ độ đang vẽ). */
+    private func daVe(_ g: CGContext, _ r: CGRect) { truoc.append(r.applying(diem(g))) }
+    /** Chọn nơi vẽ cho vật chiếm khung r: true là tách lớp. Không tách được thì vật này cũng thành thứ dong đã vẽ. */
+    private func chonTach(_ g: CGContext, _ r: CGRect) {
+        let d = r.applying(diem(g))
+        tach = !khongTach && !truoc.contains { $0.intersects(d) }
+        if !tach { truoc.append(d) }
+    }
+    private func xepVat() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        while vatC.count < hangV.count {
+            let l = CALayer(); l.anchorPoint = .zero; l.contentsGravity = .resize
+            vatL.addSublayer(l); vatC.append(l)
+        }
+        for (i, l) in vatC.enumerated() {
+            guard i < hangV.count else { if !l.isHidden { l.isHidden = true; l.contents = nil }; continue }
+            let (im, sz, m, a) = hangV[i]
+            if l.isHidden { l.isHidden = false }
+            if (l.contents as AnyObject?) !== im { l.contents = im }
+            if l.bounds.size != sz { l.bounds = CGRect(origin: .zero, size: sz) }
+            if l.opacity != Float(a) { l.opacity = Float(a) }
+            let p = CGPoint(x: m.tx, y: m.ty), k = CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: 0, ty: 0)
+            if l.position != p { l.position = p }
+            if l.affineTransform() != k { l.setAffineTransform(k) }
+        }
+        CATransaction.commit()
+    }
+    /** Xếp ảnh vào khung r (toạ độ đang vẽ) thành một lớp dưới dong. khit: đặt đúng lưới điểm ảnh của màn hình. */
+    private func vat(_ g: CGContext, _ im: CGImage, _ r: CGRect, _ a: CGFloat, khit: Bool = false) {
+        if a <= 0.004 { return }
+        let m = diem(g)
+        if khit {
+            let sc = Net.sc, d = r.applying(m)
+            hangV.append((im, CGSize(width: CGFloat(im.width) / sc, height: CGFloat(im.height) / sc),
+                          CGAffineTransform(translationX: (d.minX * sc).rounded() / sc, y: (d.minY * sc).rounded() / sc), min(1, a)))
+        } else {
+            hangV.append((im, CGSize(width: r.width * cs, height: r.height * cs),
+                          CGAffineTransform(scaleX: 1 / cs, y: 1 / cs).concatenating(CGAffineTransform(translationX: r.minX, y: r.minY)).concatenating(m), min(1, a)))
+        }
     }
 
     /** Bàn chơi không tự vẽ: vẽ lại là vẽ lại lớp dong và hai lớp quầng. */
@@ -423,7 +494,7 @@ final class GameView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        nenL.frame = bounds; dong.frame = bounds; quangD.frame = bounds; quangT.frame = bounds
+        nenL.frame = bounds; vatL.frame = bounds; dong.frame = bounds; quangD.frame = bounds; quangT.frame = bounds
         songL.frame = bounds; anh?.nhanL.frame = bounds; anh?.ngayL.frame = bounds; chinhL.frame = bounds
         xamV.frame = bounds; lop?.view.frame = bounds
         CATransaction.commit()
@@ -1248,6 +1319,11 @@ final class GameView: UIView {
             if thuT > 2.8 && thuN == 1 && UserDefaults.standard.bool(forKey: "chamLai"), let j = L.lamps.firstIndex(where: { $0.i == o }) { thuN = 2; tap(j) }
             return
         }
+        if m == 11 {   // -thuLop 11 -chamD 0,3,2: chạm lần lượt các đèn theo số thứ tự, như "--es cham" của bản Android (để so hai máy ảo cùng thế cờ)
+            let ds = (UserDefaults.standard.string(forKey: "chamD") ?? "").split(separator: ",").compactMap { Int($0) }
+            if !rest || over || thuN >= ds.count { thuT = 0 } else if thuT > 0.6 { thuT = 0; let j = ds[thuN]; thuN += 1; if j < L.lamps.count { tap(j) } }
+            return
+        }
         if m == 7 {   // thử chạm vào đàn 0 mỗi 2 giây: đèn cùng màu sáng lên
             if thuT > 1.2 { thuT = -0.8; khop = (S.s[0].q, time) }
             return
@@ -1313,7 +1389,7 @@ final class GameView: UIView {
         if L != nil { update(dt); nhipVe(dt) }
         if let anh = anh, L != nil, tatBan & 32 == 0 {
             let t: CGFloat = calmV ? GameView.T_CALM : CGFloat(time)
-            anh.ve(bounds.size, bg?.scale ?? min(UIScreen.main.scale, 2), cs, ox, oy, t) { [unowned self] g in self.veAnh(g, t) }
+            anh.ve(bounds.size, bg?.scale ?? Net.sc, cs, ox, oy, t) { [unowned self] g in self.veAnh(g, t) }
         }
         if L != nil {
             datChinh(winT >= GameView.WIN_DOOR ? min(1, max(0, winB)) : 0)
@@ -2058,11 +2134,15 @@ final class GameView: UIView {
         let R = 1.05 + 0.2 * m
         blitR(g, warm, CGRect(x: qx - R, y: day - R * 0.75, width: 2 * R, height: 1.9 * R), ((winT >= 0 ? 0.25 : 0.36) + 0.10 * nhip + 0.16 * m) * (0.56 + 0.44 * sg), lop: 1)
         blit(g, warm, qx, day - 0.9, 1.7, min(1, (0.2 + 0.3 * lit) * (0.35 + 0.65 * sg) + exitFlash * 0.14), lop: 1)
+        chonTach(g, CGRect(x: qx - 0.95, y: day - 2.3, width: 1.9, height: 2.25))
+        defer { tach = false }
+        let lopAm = tach ? 2 : 0   // quầng ấm cộng sáng lên nhà: nhà đã tách lớp thì phải nằm ở lớp quầng trên
         if w0 == 0 {   // khói ống khói nhà nấm
             for i in 0..<4 {
                 let u = (t * 0.16 + CGFloat(i) / 4).truncatingRemainder(dividingBy: 1), r = 0.07 + 0.2 * u
                 let x = qx + 0.674 + 0.16 * u + 0.05 * sin(u * 7 + CGFloat(i)), y = day - 2.36 - 0.6 * u
-                khoi.veO(g, CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r), .normal, 0.42 * min(1, u * 6) * (1 - u))
+                let ok = CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r), ak = 0.42 * min(1, u * 6) * (1 - u)
+                if tach, let q = khoi.cgImage { vat(g, q, ok, ak) } else { khoi.veO(g, ok, .normal, ak) }
             }
         }
         let sang = min(1, 0.25 + sg * 0.46 + 0.29 * lit + exitFlash * 0.16)
@@ -2071,21 +2151,21 @@ final class GameView: UIView {
         let nk = Theme.nha(w0)
         if w0 == 0 {
             let H = NR / kit.ratio(nk)
-            stand(nk, 0, 0.01, H, img: tinted(nk, [0.53, 0.56, 0.78]))
-            stand(nk, 0, 0.01, H, alpha: sang, img: tinted(nk, [0.92, 0.90, 1]))
+            stand(nk, 0, 0.01, H)   // bản Android: nhà nấm giữ màu gốc, không nhuộm đêm
             let wa = (0.14 + 0.49 * sang) * (0.9 + 0.1 * nhip)
-            for x: CGFloat in [-0.706, 0.706] { blit(g, warm, x, -0.85, 0.46, wa) }
+            for x: CGFloat in [-0.706, 0.706] { blitN(g, warm, x, -0.85, 0.46, wa, lopAm) }
             congXoay(g, sang, m, nhip)
         } else if let A = GameView.NEO[w0] {
             let k: CGFloat = 0.00387, sz = kit.px(nk)
             let r = CGRect(x: -A.0 * k, y: -A.1 * k, width: sz.width * k, height: sz.height * k)
-            imgAt(nk, r.minX, r.minY, r.width, r.height, img: tinted(nk, [0.56, 0.57, 0.73]))
-            imgAt(nk, r.minX, r.minY, r.width, r.height, alpha: sang, img: tinted(nk, [0.97, 0.95, 1]))
+            if let i = tinted(nk, [0.56, 0.57, 0.73]) { veKhit(khoa(nk, i), i, r, 1) }
+            let sang = min(1, sg * 0.8 + 0.35 * lit + exitFlash * 0.4)   // nhaChuDe của bản Android
+            if let i = tinted(nk, [0.97, 0.95, 1]) { veKhit(khoa(nk, i), i, r, sang) }
             let wa = (0.28 + 0.45 * sang) * (0.92 + 0.08 * nhip)
-            for x in [-A.2, A.2] { blit(g, warm, x * k, -A.3 * k, 112 * k, wa) }
+            for x in [-A.2, A.2] { blitN(g, warm, x * k, -A.3 * k, 112 * k, wa, lopAm) }
             g.saveGState(); g.translateBy(x: 0, y: 0.09); g.scaleBy(x: 0.765, y: 0.9); congXoay(g, sang, m, nhip); g.restoreGState()
         }
-        blit(g, warm, 0, -0.6, 0.65, (0.21 + 0.09 * nhip + 0.08 * m) * (0.76 + 0.24 * sg))
+        blitN(g, warm, 0, -0.6, 0.65, (0.21 + 0.09 * nhip + 0.08 * m) * (0.76 + 0.24 * sg), lopAm)
         g.restoreGState()
         if winT < 0 {
             let warmth = 1 - sg
@@ -2733,7 +2813,8 @@ final class GameView: UIView {
             #if DEBUG
             let t0 = CACurrentMediaTime()
             #endif
-            let img = Bake(kit: self.kit, L: L, li: li, cs: cs, ox: ox, oy: oy, size: size, lamps: lampsF).render()
+            let mau = ChinhMau.man(li)
+            let img = mau.nuong(Bake(kit: self.kit, L: L, li: li, cs: cs, ox: ox, oy: oy, size: size, lamps: lampsF).render())
             #if DEBUG
             let t1 = CACurrentMediaTime()
             #endif
@@ -2743,21 +2824,13 @@ final class GameView: UIView {
                 if cur() == key { self.bg = img; self.bgKey = key; self.setNeedsDisplay() }
             }
             // bản ban ngày cho lượt ánh sáng: vẽ sau, nền đêm hiện trước cho vào màn nhanh
-            let anhNgay = Bake(kit: self.kit, L: L, li: li, cs: cs, ox: ox, oy: oy, size: size, lamps: lampsF, ngay: true).render()
+            let anhNgay = mau.nuong(Bake(kit: self.kit, L: L, li: li, cs: cs, ox: ox, oy: oy, size: size, lamps: lampsF, ngay: true).render())
             let ngay = self.anh.flatMap { $0.taoNgay(anhNgay) }
-            // bản 21/12 (nightPlay): phủ lớp ban ngày lên nền đêm kiểu screen 11,5%
-            let ghep: UIImage? = {
-                let f = UIGraphicsImageRendererFormat(); f.scale = img.scale; f.opaque = true; f.preferredRange = .standard
-                return UIGraphicsImageRenderer(size: img.size, format: f).image { _ in
-                    img.draw(at: .zero); anhNgay.draw(in: CGRect(origin: .zero, size: img.size), blendMode: .screen, alpha: 0.115)
-                }
-            }()
             #if DEBUG
             NSLog("GlowParade bake màn %d: đêm %.0f ms, ngày %.0f ms", li + 1, (t1 - t0) * 1000, (CACurrentMediaTime() - t1) * 1000)
             #endif
             DispatchQueue.main.async {
                 guard cur() == key && self.bgKey == key else { return }
-                if let gh = ghep { self.bg = gh; self.setNeedsDisplay() }
                 self.anh?.datNgay(ngay)
             }
         }
@@ -2796,7 +2869,7 @@ final class GameView: UIView {
         if let i = coSan[key] { return i }
         if coSan.count > 500 { coSan.removeAll() }
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; f.preferredRange = .standard
-        let i = UIGraphicsImageRenderer(size: CGSize(width: pw, height: ph), format: f).image { _ in src.draw(in: CGRect(x: 0, y: 0, width: pw, height: ph)) }
+        let i = UIGraphicsImageRenderer(size: CGSize(width: pw, height: ph), format: f).image { c in c.cgContext.interpolationQuality = .high; src.draw(in: CGRect(x: 0, y: 0, width: pw, height: ph)) }
         coSan[key] = i; return i
     }
     private func khoa(_ k: String, _ img: UIImage?) -> String { img.map { "\(k)#\(ObjectIdentifier($0).hashValue)" } ?? k }
@@ -2827,11 +2900,48 @@ final class GameView: UIView {
         img.veO(g, CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r), .plusLighter, min(1, a))
     }
 
+    /** blit khi đang ở hệ toạ độ riêng (gốc ở bậc cửa nhà): đổi về hệ ô trước khi xếp vào lớp quầng. */
+    private func blitN(_ g: CGContext, _ img: UIImage, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ a: CGFloat, _ lop: Int) {
+        if lop == 0 { blit(g, img, x, y, r, a); return }
+        let p = CGPoint(x: x, y: y).applying(diem(g))
+        blit(g, img, (p.x - ox) / cs, (p.y - oy) / cs, r, a, lop: lop)
+    }
+
     /** Vẽ ảnh k đứng tại chân (x, y), cao h ô. */
     private func stand(_ k: String, _ x: CGFloat, _ y: CGFloat, _ h: CGFloat, alpha: CGFloat = 1, img: UIImage? = nil) {
         guard let src = img ?? kit.img(k) else { return }
         let w = h * kit.ratio(k), ax = kit.anchorX(k)
-        vuaCo(khoa(k, img), src, w, h).veO(nil, CGRect(x: x - w * ax, y: y - h, width: w, height: h), .normal, alpha)
+        veKhit(khoa(k, img), src, CGRect(x: x - w * ax, y: y - h, width: w, height: h), alpha)
+    }
+
+    /** Ảnh đứng yên (đèn, nhà, mạng nhện): dựng đúng số điểm ảnh rồi đặt khít vào lưới điểm ảnh của màn hình, không phải nội suy
+     nên vừa nét vừa nhẹ. Đang bị nghiêng, nén giãn rõ thì vẽ thường. */
+    private func veKhit(_ k: String, _ src: UIImage, _ r: CGRect, _ a: CGFloat, khit: Bool = true) {
+        if a <= 0 { return }
+        if tach, tatBan & 4 == 0, let g = UIGraphicsGetCurrentContext() {
+            let m = diem(g), thang = khit && abs(m.b) < 0.001 && abs(m.c) < 0.001 && abs(m.a / cs - 1) < 0.004 && abs(m.d / cs - 1) < 0.004
+            if let im = anhKhit(k, src, r, cs * Net.sc).cgImage { vat(g, im, r, a, khit: thang) }
+            return
+        }
+        guard khit, tatBan & 4 == 0, let g = UIGraphicsGetCurrentContext() else { vuaCo(k, src, r.width, r.height).veO(nil, r, .normal, a); return }
+        let m = g.ctm, z = cs * dong.contentScaleFactor
+        guard abs(m.b) < 0.001, abs(m.c) < 0.001, abs(abs(m.a) / z - 1) < 0.004, abs(abs(m.d) / z - 1) < 0.004 else { vuaCo(k, src, r.width, r.height).veO(nil, r, .normal, a); return }
+        let im = anhKhit(k, src, r, z), pw = im.size.width, ph = im.size.height
+        let d = r.applying(m)
+        let o = CGRect(x: d.minX.rounded(), y: d.minY.rounded(), width: pw, height: ph).applying(m.inverted())
+        g.saveGState(); g.interpolationQuality = .none
+        im.veO(g, o, .normal, a)
+        g.restoreGState()
+    }
+
+    /** Ảnh k dựng đúng số điểm ảnh của khung r ở mức z điểm ảnh mỗi ô, giữ lại dùng cho các khung sau. */
+    private func anhKhit(_ k: String, _ src: UIImage, _ r: CGRect, _ z: CGFloat) -> UIImage {
+        let pw = max(1, (r.width * z).rounded()), ph = max(1, (r.height * z).rounded()), key = "=\(k)|\(Int(pw))x\(Int(ph))"
+        if let i = coSan[key] { return i }
+        if coSan.count > 500 { coSan.removeAll() }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; f.preferredRange = .standard
+        let i = UIGraphicsImageRenderer(size: CGSize(width: pw, height: ph), format: f).image { c in c.cgContext.interpolationQuality = .high; src.draw(in: CGRect(x: 0, y: 0, width: pw, height: ph)) }
+        coSan[key] = i; return i
     }
 
     private func imgAt(_ k: String, _ l: CGFloat, _ t: CGFloat, _ w: CGFloat, _ h: CGFloat, alpha: CGFloat = 1, img: UIImage? = nil) {
@@ -2841,6 +2951,7 @@ final class GameView: UIView {
 
     private func softOval(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ a: CGFloat) {
         if a <= 0.01 || tatBan & 8 != 0 { return }
+        if tach, let im = GameView.bongToi.cgImage { vat(g, im, CGRect(x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry), a); return }
         GameView.bongToi.veO(nil, CGRect(x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry), .normal, min(1, a))
     }
 
@@ -2898,14 +3009,14 @@ final class GameView: UIView {
             if w.st == St.HOME && win < 0 { continue }
             let d = dp != nil ? dau[safe: k] : dau[safe: lead(k)] ?? dau[safe: k]
             guard let d = d, d.y >= -1.5 else { continue }
-            var al = (w.st == St.STUCK ? 0.5 : 0.39) * (0.95 + 0.05 * sin(t * 5 + CGFloat(k) * 2))
+            var al = (w.st == St.STUCK ? 0.5 : 0.7) * (0.95 + 0.05 * sin(t * 5 + CGFloat(k) * 2))
             if let dp = dp {   // bện: hai màu cũ nhấp nháy, ngả dần về màu mới
                 let u = dp.o.t / XOAY, h = 0.5 + 0.5 * sin(dp.o.t * 9), A = GameView.PC[dp.o.a], B = GameView.PC[dp.o.b], Q = GameView.PC[S.s[lead(k)].q]
                 let m0 = (A.0 + (B.0 - A.0) * h, A.1 + (B.1 - A.1) * h, A.2 + (B.2 - A.2) * h), v = u * u
                 c = (m0.0 + (Q.0 - m0.0) * v, m0.1 + (Q.1 - m0.1) * v, m0.2 + (Q.2 - m0.2) * v)
                 al = (0.34 + 0.3 * u * u * u) * (0.95 + 0.05 * sin(t * 5 + CGFloat(k) * 2))
             }
-            a.toa(g, d.x, d.y, 1.2, c, GameView.S_DAN, al)
+            a.toa(g, d.x, d.y, 2.1, c, GameView.S_DAN, al)   // cỡ và độ đậm theo bản Android
         }
         // hoa: quầng xanh trăng, có đàn đậu thì theo màu đàn, vừa có việc thì loé to
         if win < 0.4 {
@@ -2919,6 +3030,10 @@ final class GameView: UIView {
         for (j, l) in L.lamps.enumerated() {
             // bản 21/12: theo lampLight (đèn đã dùng còn 59%), vũng sáng 1,56 + 0,56·sáng
             let ll = max(lampLight[safe: j] ?? 0, winT >= 0 ? (glow[safe: j] ?? 0) : 0)
+            if ll < 0.5 && winT < 0 && !Engine.hong(L, S, j) {   // đèn chưa bật: vũng sáng màu nhạt trên đất, thở cùng nhịp quầng đèn
+                let b = lampBody(l), tho: CGFloat = calmV ? 0.48 : 0.5 - 0.5 * cos(t * 2 * .pi / 2.8 + CGFloat(j) * 1.05)
+                a.toa(g, b.x, b.y + 0.3, 1.15, GameView.PC[l.c], GameView.S_HOA, (0.30 + 0.12 * tho) * (1 - 2 * ll))
+            }
             if ll < 0.01 { continue }
             let b = lampBody(l), fl = 0.95 + 0.03 * sin(t * 7 + CGFloat(j) * 3) + 0.02 * sin(t * 13 + CGFloat(j))
             let c0 = GameView.PC[l.c], c = (c0.0 * 0.9 + 25.5, c0.1 * 0.9 + 24, c0.2 * 0.9 + 21.5)
@@ -2942,16 +3057,16 @@ final class GameView: UIView {
         }
     }
 
-    /** Màu nhân của lớp chỉnh màu theo nắng lúc thắng (0..1). Bộ hiệu ứng của bàn chơi là bộ 0 "Bụi đom đóm": g.tm = [1.02, 1.03, 0.97]. */
+    /** Phần nhân của bước chỉnh màu (ChinhMau, mỗi chủ đề một bộ như bản Android) kèm tối dần ra rìa; nang: nắng lúc thắng (0..1). */
     private func datChinh(_ nang: CGFloat) {
-        if abs(nang - chinhNang) < 0.004 { return }
-        chinhNang = nang
-        let tm: [CGFloat] = [1.02, 1.03, 0.97].map { min(1.28, max(0.84, 1 + ($0 - 1) * 1.9)) }
-        let toi = 0.96 - 0.22 * nang, vi = 0.5 * (1 - 0.5 * nang), vc: [CGFloat] = [0.25, 0.28, 0.5]
+        let mau = ChinhMau.man(li)
+        if abs(nang - chinhNang) < 0.004 && mau == chinhBo { return }
+        chinhNang = nang; chinhBo = mau
+        let nhan = mau.k, toi = 1 - 0.18 * nang, vi = mau.vi * (1 - 0.5 * nang), vc = mau.vc
         var cols: [CGColor] = [], locs: [NSNumber] = []
         for i in 0...12 {
             let p = CGFloat(i) / 12, x = min(1, max(0, (0.95 * p * p - 0.18) / (0.75 - 0.18))), w = x * x * (3 - 2 * x)
-            let k = (0..<3).map { min(1, toi * tm[$0] * (1 - vi * w + vi * w * vc[$0])) }
+            let k = (0..<3).map { min(1, toi * nhan[$0] * (1 - vi * w + vi * w * vc[$0])) }
             cols.append(UIColor(red: k[0], green: k[1], blue: k[2], alpha: 1).cgColor); locs.append(NSNumber(value: Double(p)))
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -3076,6 +3191,8 @@ final class GameView: UIView {
         guard L != nil, bounds.width > 10 else { return }
         if bg == nil { requestBake() }
         hangD.removeAll(keepingCapacity: true); hangT.removeAll(keepingCapacity: true)
+        hangV.removeAll(keepingCapacity: true); truoc.removeAll(keepingCapacity: true); tach = false; gocV = g.ctm
+        defer { xepVat() }
         if tatBan & 1 != 0 { return }
         g.interpolationQuality = .low   // ảnh đã vẽ sẵn đúng cỡ, phóng gần 1:1 nên lọc nhẹ là đủ
         // Giảm chuyển động (calm của web): mọi nhịp lặp trang trí dùng một thời điểm cố định nên đứng yên;
@@ -3105,6 +3222,7 @@ final class GameView: UIView {
             }
             // bóng chân đèn hai lớp (lanternBase62), đèn sáng thì bóng nhạt đi
             let bw = CD / 1.34
+            chonTach(g, CGRect(x: f.x - 0.36, y: f.y - CD + 0.02, width: 0.72, height: CD))
             softOval(g, f.x - 0.085 * bw, f.y - 0.02, 0.52 * bw, 0.146 * bw, 0.49 - 0.27 * lit)
             softOval(g, f.x, f.y - 0.049 * bw, 0.33 * bw, 0.113 * bw, 0.82 - 0.14 * lit)
             let dead = Engine.hong(L, S, j)
@@ -3121,11 +3239,15 @@ final class GameView: UIView {
             // kính đèn: ảnh tắt, rồi ảnh sáng phủ lên theo lit (đèn chưa sáng còn ánh hồng ấm thở nhẹ — ember của web)
             let k0 = "den\(COL[l.c])0", k1 = "den\(COL[l.c])1"
             let tho: CGFloat = calmV ? 0.48 : 0.5 - 0.5 * cos(t * 2 * .pi / 2.8 + CGFloat(j) * 1.05)
-            let ember: CGFloat = dead ? 0 : (0.18 + 0.07 * tho) * (1 - lit)
+            // anh Khải 22/12: đèn chưa bật không chìm vào nền tối: kính hồng hơn (web để 0,18 + 0,07) và có quầng màu mờ thở nhẹ; vẫn kém hẳn đèn đang bật
+            let mo: CGFloat = dead || winT >= 0 ? 0 : 1 - min(1, lit)
+            let ember: CGFloat = dead ? 0 : (0.38 + 0.14 * tho) * (1 - lit)
+            if mo > 0.01 { blit(g, quangCho[l.c], bd.x, bd.y, 0.74 + 0.05 * tho, (0.50 + 0.24 * tho) * mo, lop: 1) }
             if dead { stand(k0, f.x + sx, f.y, CD, img: tinted(k0, [0.35, 0.37, 0.53])) } else { stand(k0, f.x + sx, f.y, CD) }
             let phu = min(1, lit * 1.21 + hl * 0.36 + ember)
             if phu > 0.01 { stand(k1, f.x + sx, f.y, CD, alpha: phu) }
             g.restoreGState()
+            let lopK = tach ? 2 : 0; tach = false
             // đèn đang bật: 3 đốm lửa nhỏ bay lên quanh kính
             if !calmV && winT < 0 && Engine.lit(S, j) {
                 for q in 0..<3 {
@@ -3144,12 +3266,15 @@ final class GameView: UIView {
             if !dead && unmixed(l.c), let m = (1...3).first(where: { Engine.MIX[$0]![2] == l.c }) {
                 congThuc(g, f.x + sx, f.y - CD * (1 + nay), Engine.MIX[m]![0], Engine.MIX[m]![1])
             }
-            // đèn bấm được thỉnh thoảng loé như kính bắt sáng
-            if !dead && !over && winT < 0 && Engine.can(L, S, j) {
-                let n = CGFloat(L.lamps.count)
-                let u = (t / (2.2 + n * 0.35) - CGFloat(j) / n * 0.8 + 9).truncatingRemainder(dividingBy: 1)
-                let kinh: CGFloat = rest && hold == nil && cue < 0 && u < 0.11 ? sin(u / 0.11 * .pi) : 0
-                if kinh > 0.02 { blit(g, white, bd.x - 0.12, bd.y - 0.14, 0.18 * kinh, kinh) }
+            // kính bắt sáng: đèn chưa bật lần lượt loé một tia bốn cánh ở góc trên và một tia nhỏ ở góc dưới, 3 giây một vòng; đèn bấm được loé to hơn
+            if mo > 0.01 && !calmV && !over && hold == nil && cue < 0 {
+                let u = (t / 3 - CGFloat(j) * 0.382 + 90).truncatingRemainder(dividingBy: 1), to: CGFloat = bam ? 1 : 0.7
+                let k1 = u < 0.24 ? sin(u / 0.24 * .pi) * mo : 0, k2 = u > 0.14 && u < 0.34 ? sin((u - 0.14) / 0.20 * .pi) * mo : 0
+                if k1 > 0.02 {
+                    blit(g, white, bd.x - 0.12, bd.y - 0.14, 0.20 * k1 * to, 0.8 * k1, lop: lopK)
+                    glintV(g, bd.x - 0.12, bd.y - 0.14, 0.22 * k1 * to, "#fffbe6")
+                }
+                if k2 > 0.02 { glintV(g, bd.x + 0.13, bd.y + 0.10, 0.12 * k2 * to, "#fff5cc") }
             }
             if l.han > 0 || l.nen { badge(g, l, j, dead, t) }
         }
@@ -3179,11 +3304,10 @@ final class GameView: UIView {
         !S.s.contains { $0.st < 2 && $0.q == c } && (1...3).contains { f in Engine.MIX[f]![2] == c && L.flo.contains(f) }
     }
 
-    /** Ô công thức (viên dẹt): chấm màu a + chấm màu b. */
     /** CongThuc.ve của bản Android (anh Khải chốt 19/12): viên dẹt kính tối viền hổ phách ngay trên đỉnh đèn (x, y), nhún theo đèn;
-        hai hình màu gốc gần như màu sáng gốc, dấu cộng ở giữa. Cao 21–25 pt, rộng gấp đôi cao, không quá .24 ô nửa cao. */
+        hai hình màu gốc gần như màu sáng gốc, dấu cộng ở giữa. Cao 21–25 pt, rộng gấp đôi cao, không quá .24 ô nửa cao.
+        Màn dạy cũng dùng viên này như bản Android (bản HTML 21/12 vẽ huy hiệu tròn riêng cho màn dạy, anh Khải bỏ 22/12). */
     private func congThuc(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ a: Int, _ b: Int) {
-        if led { congThucTron(g, x, y - 0.05 - 0.25, a, b); return }
         let h = min(min(12.5, max(10.5, 0.19 * cs)) / cs, 0.24), w = 2 * h
         g.saveGState()
         g.translateBy(x: x, y: y - 0.05 - h)
@@ -3210,23 +3334,6 @@ final class GameView: UIView {
         }
         g.setStrokeColor(DuongTG.hx("#ffedc0")); g.setLineWidth(0.15 * h)
         g.move(to: CGPoint(x: -0.2 * h, y: 0)); g.addLine(to: CGPoint(x: 0.2 * h, y: 0)); g.move(to: CGPoint(x: 0, y: -0.2 * h)); g.addLine(to: CGPoint(x: 0, y: 0.2 * h)); g.strokePath()
-        g.restoreGState()
-    }
-
-    /** drawRecipe bản 21/12, màn dạy: huy hiệu tròn cũ — nền tối, hai nửa vòng hai màu gốc, hai chấm màu và dấu cộng nhỏ. */
-    private func congThucTron(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ a: Int, _ b: Int) {
-        let R: CGFloat = 0.25
-        g.saveGState()
-        g.setFillColor(UIColor(12, 16, 40, 219).cgColor); g.fillEllipse(in: CGRect(x: x - R, y: y - R, width: 2 * R, height: 2 * R))
-        g.setLineCap(.round); g.setLineWidth(0.046); g.setAlpha(0.9)
-        for (q, c) in [(0, a), (1, b)] {
-            g.setStrokeColor(nhat(c, 0.12).cgColor)
-            g.addArc(center: CGPoint(x: x, y: y), radius: R, startAngle: q == 1 ? -1.40 : 1.74, endAngle: q == 1 ? 1.40 : 4.54, clockwise: false); g.strokePath()
-        }
-        g.setAlpha(1)
-        domMau(g, a, x - 0.155, y, 0.082); domMau(g, b, x + 0.155, y, 0.082)
-        g.setStrokeColor(UIColor(255, 248, 232, 217).cgColor); g.setLineWidth(0.026)
-        g.move(to: CGPoint(x: x - 0.034, y: y)); g.addLine(to: CGPoint(x: x + 0.034, y: y)); g.move(to: CGPoint(x: x, y: y - 0.034)); g.addLine(to: CGPoint(x: x, y: y + 0.034)); g.strokePath()
         g.restoreGState()
     }
 
@@ -3271,6 +3378,9 @@ final class GameView: UIView {
     private func drawTiles(_ g: CGContext, _ t: CGFloat) {
         for i in 0..<L.N {
             let x = cx(i), y = cy(i)
+            if L.mui[i] >= 0 || L.nut[i] { daVe(g, CGRect(x: x - 0.47, y: y - 0.47, width: 0.94, height: 0.94)) }
+            if L.flo[i] >= 1 || L.vong.contains(i) { daVe(g, CGRect(x: x - 0.55, y: y - 0.60, width: 1.10, height: 1.20)) }
+            if L.cong[i] { daVe(g, CGRect(x: x - 0.75, y: y - 1.45, width: 1.5, height: 2.05)) }
             if L.mui[i] >= 0 {
                 let h = L.mui[i]
                 let doc = h == 0 || h == 2
@@ -3524,15 +3634,6 @@ final class GameView: UIView {
         }
     }
     private static let nenVong = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(10, 14, 34, 0), UIColor(10, 16, 30, 217), UIColor(10, 14, 34, 0)].map { $0.cgColor } as CFArray, locations: [0, 0.6, 1])!
-    /** dom của web: quầng màu c rồi hình riêng của màu, viền tối, ruột màu sáng. */
-    private func domMau(_ g: CGContext, _ c: Int, _ x: CGFloat, _ y: CGFloat, _ s: CGFloat) {
-        blit(g, dots[c], x, y, s * 2.6, 0.55)
-        let l = LIT[c].rgbArray0, nh: [CGFloat] = (0..<3).map { l[$0] + ([255, 250, 232][$0] / 255 - l[$0]) * 0.34 }
-        g.saveGState(); g.translateBy(x: x, y: y); g.scaleBy(x: s, y: s); g.setLineJoin(.round)
-        g.addPath(GameView.HINH[c]); g.setLineWidth(0.42); g.setStrokeColor(UIColor(20, 26, 58).withAlphaComponent(0.55).cgColor); g.strokePath()
-        g.addPath(GameView.HINH[c]); g.setFillColor(UIColor(red: nh[0], green: nh[1], blue: nh[2], alpha: 1).cgColor); g.fillPath()
-        g.restoreGState()
-    }
     /** flower() của web: ảnh bông nhân màu đèn (nhạt đi một chút), nhuỵ giữ màu gốc; c = 9 là màu úa xám xanh. */
     private func hoaVong(_ c: Int) -> UIImage? {
         if let i = hoaVongC[c] { return i }
@@ -3555,13 +3656,14 @@ final class GameView: UIView {
             let x = cx(i), y = cy(i)
             let hit = S.s.contains { $0.st == St.STUCK && $0.c == i }
             // drawWeb của bản Android: quầng trắng mờ, trúng thì cả mạng rung xoay ±.035 rad, nhện giữa mạng nhấp nhô
-            blit(g, white, x, y, 0.8, 0.38)
+            chonTach(g, CGRect(x: x - 0.56, y: y - 0.56, width: 1.12, height: 1.12))
+            if tach, let q = white.cgImage { vat(g, q, CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6), 0.38) } else { blit(g, white, x, y, 0.8, 0.38) }
             g.saveGState(); g.translateBy(x: x, y: y)
             if hit && !calmV { g.rotate(by: sin(t * 26) * 0.035) }
-            imgAt("mang", -0.60, -0.61, 1.20, 1.22, alpha: 0.95)
+            if let mang = kit.img("mang") { veKhit("mang", mang, CGRect(x: -0.60, y: -0.61, width: 1.20, height: 1.22), 0.95) }
             let b: CGFloat = calmV ? 0 : 0.03 * sin(t * 1.6 + CGFloat(i))
-            imgAt("nhen", -0.33, -0.23 + b, 0.66, 0.66 * 202 / 274)
-            g.restoreGState()
+            if let nhen = kit.img("nhen") { veKhit("nhen", nhen, CGRect(x: -0.33, y: -0.23 + b, width: 0.66, height: 0.66 * 202 / 274), 1, khit: false) }
+            g.restoreGState(); tach = false
         }
     }
 
@@ -3930,7 +4032,7 @@ private struct Bake {
     var ngay = false
 
     func render() -> UIImage {
-        let f = UIGraphicsImageRendererFormat(); f.scale = min(UIScreen.main.scale, 2); f.opaque = true; f.preferredRange = .standard
+        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = true; f.preferredRange = .standard
         return UIGraphicsImageRenderer(size: size, format: f).image { ctx in draw(ctx.cgContext, f.scale) }
     }
 
@@ -4083,13 +4185,14 @@ private struct Bake {
         if ngay { return }
         // bản đêm của web: nhân cả nền với dải toả tròn trắng ở giữa → tím xám ở mép, nên mép màn tối dần
         let W = size.width, Hh = size.height
-        let vg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.white.cgColor, UIColor(hex: "#838cb1").cgColor] as CFArray, locations: [0, 1])!
+        let vg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor.white.cgColor, UIColor(hex: "#5C6490").cgColor] as CFArray, locations: [0, 1])!
         g.saveGState(); g.setBlendMode(.multiply)
         g.drawRadialGradient(vg, startCenter: CGPoint(x: W / 2, y: Hh * 0.46), startRadius: min(W, Hh) * 0.46, endCenter: CGPoint(x: W / 2, y: Hh * 0.5), endRadius: hypot(W, Hh) * 0.58, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         g.restoreGState()
+        if nw == nil { return }   // Màn 1–20 không có lớp phủ này (bản Android)
         // chơi đêm (nightPlay của web): phủ thêm màn xanh đêm, mỏng ở trên, đậm dần xuống dưới (#050d2c 32% ở đáy)
-        // bản 21/12: mép sáng hơn (#838cb1) và màn xanh đêm nhạt đi một nửa
-        let nv = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(8, 15, 43, 0x10), UIColor(8, 18, 50, 0x0f), UIColor(5, 13, 44, 0x29)].map { $0.cgColor } as CFArray, locations: [0, 0.38, 1])!
+        // 22/12: trở lại độ đậm của bản Android (bản 21/12 làm nhạt đi một nửa nên bàn chơi bị bạc màu)
+        let nv = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(8, 15, 43, 0x18), UIColor(8, 18, 50, 0x1e), UIColor(5, 13, 44, 0x52)].map { $0.cgColor } as CFArray, locations: [0, 0.38, 1])!
         g.drawLinearGradient(nv, start: .zero, end: CGPoint(x: 0, y: Hh), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     }
 
