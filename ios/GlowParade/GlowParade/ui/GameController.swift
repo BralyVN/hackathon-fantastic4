@@ -636,6 +636,7 @@ final class GameController: UIViewController, AppHost, GameHost {
     func nangVao(_ cua: CGPoint, kin: @escaping () -> Void) {
         let v = ToaNang(frame: view.bounds, cua: game.convert(cua, to: view), gioi: Theme.so(game.li))
         v.layer.zPosition = 1000
+        v.choCanh = { [weak self] in self?.canhThang?.sanSang ?? true }
         view.addSubview(v); v.chay(kin: kin)
     }
 
@@ -670,6 +671,7 @@ final class GameController: UIViewController, AppHost, GameHost {
                              choiLai: { [weak self] in bam("replay"); self?.game.nguon = "win_replay"; self?.playLevel(i) },
                              veNha: { [weak self] in bam("garden"); self?.vuonNguon = "win_card"; self?.openGarden(thap: thap) },
                              tiep: tiep, moi: thap.moi))
+        view.layoutIfNeeded()   // biết ngay chiều cao thẻ để cảnh bắt đầu vẽ nền ở luồng phụ
         Do.man("win_card")
         datCanhThang(stars)
         nauTruoc(i + 1)
@@ -679,10 +681,12 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
 
     /** Cảnh rạng đông của bản web phía sau thẻ thắng: trời theo thế giới, quạt tia, đàn đom đóm bay vòng quanh nhà. */
+    private weak var canhThang: CanhThang?
     private func datCanhThang(_ stars: Int) {
         guard thangThe, let the = cardHost.subviews.first(where: { $0.accessibilityIdentifier == "thang" }) else { return }
         let mau = game.S.s.filter { $0.st != St.MERGED && $0.st != St.UNBORN }.map { $0.q }
         let c = CanhThang(kit: kit, li: game.li, flies: mau, stars: stars, the: the)
+        canhThang = c
         c.frame = cardHost.bounds; c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cardHost.insertSubview(c, at: 0)
         cardHost.backgroundColor = .clear
