@@ -567,11 +567,11 @@ final class GameController: UIViewController, AppHost, GameHost {
         UIView.animate(withDuration: 0.25) { c.alpha = 1 }
     }
 
-    func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool) {
+    func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool, _ tangDom: Bool) {
         let i = game.li
         // thẻ tự trừ hạt sương, trả gợi ý và đóng thẻ; ở đây chỉ vào lại màn
         let gan = thieu > 0
-        showCard(Cards.hetDom(app: self, mau: mau, thieu: thieu, tang: tang,
+        showCard(Cards.hetDom(app: self, mau: mau, thieu: thieu, tang: tang, tangDom: tangDom,
             choiLai: { [weak self] in
                 guard let s = self else { return }
                 Do.su("lose_card_action", ["level": i + 1, "action": "retry", "dew_balance": s.progress.suong, "near_miss": gan])

@@ -31,6 +31,7 @@ final class Progress {
     static let DOK: [String: Mon] = { var m = [String: Mon](); for x in DO_KHU.flatMap({ $0 }) + DO_CU { m[x.k] = x }; return m }()
 
     let levels: [LevelData]
+    let td: TrinhDo
     let best: JObj
     let vi: JObj
     let phu: JObj
@@ -38,6 +39,7 @@ final class Progress {
 
     init(_ levels: [LevelData]) {
         self.levels = levels
+        td = TrinhDo(levels)
         best = JObj(text: Prefs.string("best"))
         vi = JObj(text: Prefs.string("vi"))
         phu = JObj(text: Prefs.string("phu"))
@@ -165,6 +167,7 @@ final class Progress {
         Prefs.clear(keep: ["ngu", "snd", "nhac", "rung"])
         best.removeAll(); phu.removeAll(); toi.removeAll(); vi.removeAll()
         vi.put("s", 0); for k in ["da", "vung", "co", "o"] { vi.put(k, JObj()) }; vi.put("ngay", ["", 0])
+        td.xoa()
         save()
     }
 }

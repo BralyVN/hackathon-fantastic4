@@ -1,0 +1,6 @@
+{
+ "du_sau": 1,
+ "du_sau_pho": 3,
+ "nguong": {"a": 0.2, "min": 5, "hocVao": -0.2, "hocRa": -0.1, "gioiVao": 0.21, "gioiRa": 0.12},
+ "nhip": {"tu_man": 13, "vi_tri": [3, 4], "du": 2, "nhom": ["pho", "gioi"]}
+}

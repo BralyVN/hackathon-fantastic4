@@ -393,9 +393,11 @@ final class BangCaiDat: UIView {
                 s.moChiTiet(Chu.T("cd_ht"), Chu.T("cd_ht2", ["v": s.phienBan]))
             }]))
         // anh Khải 19/12: nhóm "Chơi thử": công tắc mở khoá tất cả màn và nút Reset (xoá hết, chơi lại như người mới)
-        noi.addArrangedSubview(nhom(Chu.T("cd_thu"), [
-            hang("mohet", Chu.T("cd_mohet"), anh("dialog_gp-cdMo")),
-            nutXoa()]))
+        var thu = [hang("mohet", Chu.T("cd_mohet"), anh("dialog_gp-cdMo")), nutXoa()]
+        #if DEBUG
+        thu.insert(nutTrinhDo(), at: 1)
+        #endif
+        noi.addArrangedSubview(nhom(Chu.T("cd_thu"), thu))
         let pb = Ui.text(13, color: UIColor(hex: "#B3C1E3"), center: true, Chu.T("cd_pb", ["v": phienBan]))
         pb.font = CaiDat.dam(13, .bold)
         let pbW = UIView(); pbW.addSubview(pb); CaiDat.ghim(pb, pbW, 0, dp(9), 0, dp(4))
@@ -561,6 +563,19 @@ final class BangCaiDat: UIView {
         }
         return h
     }
+
+    #if DEBUG
+    /** Hàng "Trình độ" (chỉ bản Debug): bấm để ép nhóm lần lượt Tự chấm → Đang học → Phổ thông → Giỏi; lượt chơi kế tiếp mới theo nhóm mới. */
+    private func nutTrinhDo() -> UIView {
+        let td = app.progress.td
+        let h = CaiDat.Hang(icon: anhKit("xamon_t"), ten: "Trình độ: " + td.nhan, lech: lech, hep: hep)
+        h.on = { [weak self, weak h] in
+            td.doiEp(); h?.ten.text = "Trình độ: " + td.nhan; h?.accessibilityLabel = h?.ten.text
+            self?.app.haptic("light")
+        }
+        return h
+    }
+    #endif
 
     /** Hàng Reset: bấm lần đầu đổi chữ thành "Bấm lần nữa để xoá hết" (chữ đỏ), bấm lần nữa thì xoá hết và chơi lại từ đầu. */
     private func nutXoa() -> UIView {
