@@ -100,11 +100,12 @@ final class GameController: UIViewController, AppHost, GameHost {
         #endif
         // vào màn đang dở (hoặc màn mới nhất đã mở); đã biết khu vườn thì mở vườn trước
         let li = man > 0 ? man - 1 : min(Prefs.int("li", 0), progress.unlocked())
+        let moVuon = man == 0 && progress.soThang() >= 5
+        game.boQuaLuot = moVuon
         game.load(li)
         #if DEBUG
         if DoDai.bat { DoDai.shared.man = { [weak self] in self?.game.li ?? 0 }; DoDai.shared.batDau(); canhDai() }
         #endif
-        let moVuon = man == 0 && progress.soThang() >= 5
         // màn tải khi mở app; bản thử mở thẳng một màn (-man, -thuLop, -xemThang, -chup, -thuThang) thì bỏ qua như ?man= của web
         var coTai = true
         #if DEBUG
@@ -381,6 +382,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         case "hieu": return sfx.on
         case "rung": return Rung.on
         case "tb": return progress.vi.optInt("tb") == 1 && tbQuyen
+        case "sl": return Do.choGui
         default: return false
         }
     }
@@ -391,6 +393,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         case "hieu": sfx.on = bat; Prefs.set("snd", bat)
         case "rung": Rung.on = bat; Prefs.set("rung", bat)
         case "tb": if bat { batNhac(tuCaiDat: true) } else { progress.vi.put("tb", 0); progress.save(); Nhac.huy(); Do.nguoi("notif_on", "0") }
+        case "sl": Do.datChoGui(bat)
         default: break
         }
         hudV.setSound(sfx.amBat)

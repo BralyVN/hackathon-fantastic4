@@ -433,6 +433,8 @@ final class GameView: UIView {
     // ---------- đo (Do.swift, cùng tên sự kiện với bản Android) ----------
     /** Vào màn từ đâu: app_open, garden, next_button, win_replay, restart, lose_retry, buy_retry, prev_level, level_picker. */
     var nguon = "app_open"
+    /** Lần nạp màn ngầm lúc mở app khi khu vườn mở ở trên: chưa tính là vào màn. Chạm đèn đầu tiên thì mới mở lượt (như bản Android). */
+    var boQuaLuot = false
     private var luotMo = false, luotLai = false, luotLan = 0, choiS: Double = 0
     private var tap1: Double = -1, saiN0 = 0, luiN = 0, goiN = 0, xemN = 0, mangN = 0, ketN = 0, sauNhac = false
     private var khucT0: Double = 0, khucSai = 0
@@ -517,7 +519,8 @@ final class GameView: UIView {
         batDay()
         ccVao()
         if led && !coDay { after(0.6) { [weak self] in self?.tuChi() } }
-        batLuot(); nguon = "app_open"
+        if boQuaLuot { boQuaLuot = false } else { batLuot() }
+        nguon = "app_open"
         setNeedsDisplay()
     }
 
@@ -660,6 +663,7 @@ final class GameView: UIView {
             lampSp[j].y = 2.3
         }
         if j < loe.count { loe[j] = 0.3 }   // DIU.loe của bản 5 map
+        if !luotMo { batLuot() }
         if taps == 0 { tap1 = choiS }
         taps += 1; rest = false; forget(); plan = next; hintWait = false
         if !calmV && han > 0 { let b = lampBody(L.lamps[j]); host?.domBay(CGPoint(x: ox + b.x * cs, y: oy + b.y * cs)) }

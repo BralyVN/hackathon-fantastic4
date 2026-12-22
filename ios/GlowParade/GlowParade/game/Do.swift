@@ -23,19 +23,38 @@ enum Do {
     static func initDo() {
         if daInit { return }
         daInit = true
-        // FirebaseApp.configure() nếu có Firebase và có file cấu hình
-        if let app = NSClassFromString("FIRApp") as? NSObject.Type,
-           Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
-            let sel = NSSelectorFromString("configure")
-            if app.responds(to: sel) { app.perform(sel) }
-        }
-        if debug { print("[Do] Firebase: " + (fb != nil ? "bật" : "chưa có Firebase/GoogleService-Info.plist, chỉ ghi console")) }
+        if choGui { batFirebase() }
+        if debug { print("[Do] Firebase: " + (fb != nil ? "bật" : !choGui ? "người chơi tắt gửi số liệu" : "chưa có Firebase/GoogleService-Info.plist, chỉ ghi console")) }
         nguoi("tester", debug ? "1" : "0")
         if ud.object(forKey: "do_t_mo") == nil { ud.set(Date().timeIntervalSince1970, forKey: "do_t_mo") }
     }
-    private static var fb: NSObject.Type? {
-        guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else { return nil }
-        return NSClassFromString("FIRAnalytics") as? NSObject.Type
+    /** Nơi gửi: nil khi chưa có Firebase, chưa có file cấu hình hoặc người chơi đã tắt gửi số liệu. */
+    private static var fb: NSObject.Type? { daCauHinh && choGui ? NSClassFromString("FIRAnalytics") as? NSObject.Type : nil }
+
+    // ---------- người chơi cho gửi số liệu hay không ----------
+    /** Công tắc "Gửi số liệu chơi" trong Cài đặt (App Review 5.1.1(ii): app thu số liệu phải có chỗ để người dùng rút lại). */
+    static var choGui: Bool { Prefs.bool("so_lieu", true) }
+    /** Tắt: ngừng gửi ngay, lần mở app sau không khởi động Firebase. Bật lại: gửi tiếp từ lúc đó. */
+    static func datChoGui(_ b: Bool) {
+        Prefs.set("so_lieu", b)
+        if b { batFirebase() }
+        if daCauHinh, let f = NSClassFromString("FIRAnalytics") {
+            let sel = NSSelectorFromString("setAnalyticsCollectionEnabled:")
+            if let m = class_getClassMethod(f, sel) {
+                unsafeBitCast(method_getImplementation(m), to: (@convention(c) (AnyClass, Selector, ObjCBool) -> Void).self)(f, sel, ObjCBool(b))
+            }
+        }
+        if b { nguoi("tester", debug ? "1" : "0") }
+        if debug { print("[Do] gửi số liệu: \(b ? "bật" : "tắt")") }
+    }
+    private static var daCauHinh = false
+    /** FirebaseApp.configure() nếu có Firebase và có file cấu hình. */
+    private static func batFirebase() {
+        if daCauHinh { return }
+        guard let app = NSClassFromString("FIRApp") as? NSObject.Type,
+              Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else { return }
+        let sel = NSSelectorFromString("configure")
+        if app.responds(to: sel) { app.perform(sel); daCauHinh = true }
     }
     /** Lúc mở app lần đầu (giây kể từ 1970). */
     static func tMo() -> TimeInterval { ud.object(forKey: "do_t_mo") as? TimeInterval ?? Date().timeIntervalSince1970 }
