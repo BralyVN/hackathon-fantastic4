@@ -1,6 +1,6 @@
 // Bảng Cài đặt mở từ nút bánh răng ở khu vườn (chuyển từ ui/CaiDat.kt của app Android, viết lại bằng UIKit):
 // khung vàng hai viền như mọi bảng chung, đom đóm vàng nghiêng ở góc trái, nút đóng vuông vàng,
-// nhóm "Âm thanh" (nhạc nền, hiệu ứng, rung), "Chung" (thông báo, ngôn ngữ, chính sách, điều khoản, hỗ trợ); cuối bảng là số phiên bản.
+// nhóm "Âm thanh" (nhạc nền, hiệu ứng, rung), "Chung" (thông báo, gửi số liệu chơi, ngôn ngữ, chính sách, điều khoản, hỗ trợ); cuối bảng là số phiên bản.
 // Biểu tượng vẽ lại từ path SVG của artifact (bộ đọc path SVG nhỏ ở cuối tệp, Cards.swift cũng dùng).
 import SafariServices
 import UIKit
@@ -391,6 +391,7 @@ final class BangCaiDat: UIView {
             hang("rung", Chu.T("cd_rung"), anh("dialog_gp-rung"))]))
         noi.addArrangedSubview(nhom(Chu.T("cd_chung"), [
             hang("tb", Chu.T("cd_tb"), anh("dialog_gp-tb")),
+            hang("sl", Chu.T("cd_sl"), anh("dialog_gp-cdSl")),
             // trang chọn ngôn ngữ có cảnh và phần giới thiệu mở toàn màn hình như openLights(-1) / openLights(1) của web
             muc(anh("dialog_gp-cdNgu"), Chu.T("ngonngu"), coGiaTri: true) { [weak self] in self?.app.moGioiThieu(-1) },
             muc(CaiDat.BieuTuong([(CaiDat.XEM_LAI, 0), (CaiDat.XEM_LAI_KHAC, 2)]), Chu.T("xemlai"), coGiaTri: false) { [weak self] in self?.app.moGioiThieu(1) },

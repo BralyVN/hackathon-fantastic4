@@ -559,7 +559,7 @@ final class Lop {
         let opt = MTLCompileOptions()
         dev.makeLibrary(source: LOP_MSL, options: opt) { [weak self] lib, err in
             guard let self = self else { return }
-            guard let lib = lib else { print("LOP shader lỗi:", err ?? "?"); return }
+            guard let lib = lib else { ghiLoi("LOP shader lỗi: \(String(describing: err))"); return }
             // Dựng đường vẽ ở luồng khác (xem AnhSang): trong hàm báo xong của trình dịch, lần đầu cài sẽ văng app.
             DispatchQueue.global(qos: .userInitiated).async {
             func ps(_ v: String, _ f: String, _ fmt: MTLPixelFormat, _ blend: Int) -> MTLRenderPipelineState? {
@@ -574,7 +574,7 @@ final class Lop {
                     c.destinationRGBBlendFactor = blend == 1 ? .oneMinusSourceAlpha : .one
                     c.destinationAlphaBlendFactor = blend == 1 ? .oneMinusSourceAlpha : .one
                 }
-                do { return try self.dev.makeRenderPipelineState(descriptor: d) } catch { print("LOP pipeline lỗi:", v, f, error); return nil }
+                do { return try self.dev.makeRenderPipelineState(descriptor: d) } catch { ghiLoi("LOP pipeline lỗi: \(v) \(f) \(error)"); return nil }
             }
             let a = ps("hatV", "hatF", .rgba16Float, 1), b = ps("toanV", "xuongF", .rgba16Float, 0)
             let c = ps("toanV", "lenF", .rgba16Float, 2), d = ps("toanV", "ghepF", .bgra8Unorm, 0)
@@ -582,7 +582,7 @@ final class Lop {
             DispatchQueue.main.async {
                 self.psHat = a; self.psXuong = b; self.psLen = c; self.psGhep = d; self.psDai = e
                 self.ok = a != nil && b != nil && c != nil && d != nil
-                print("LOP shader xong, ok =", self.ok)
+                ghiLoi("LOP shader xong, ok = \(self.ok)")
             }
             }
         }

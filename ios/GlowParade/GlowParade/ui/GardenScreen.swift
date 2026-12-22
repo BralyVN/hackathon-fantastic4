@@ -906,17 +906,9 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         cot.addArrangedSubview(dong(Chu.T("h5", ["a": g(Progress.DO[0].gia)])))
         if !Progress.GY_VOHAN { cot.addArrangedSubview(dong(Chu.T("h6", ["a": g(Progress.GIA_GY)]))) }
         cot.addArrangedSubview(dong(Chu.T("h7", ["n": Progress.THEM, "a": g(Progress.GIA_DOM)])))
-        let them = Ui.text(14, bold: true, color: Ui.SOFT, center: true)
-        them.attributedText = NSAttributedString(string: Chu.T("them200"), attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue, .font: Ui.font(14), .foregroundColor: Ui.SOFT])
-        them.isUserInteractionEnabled = true
-        them.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(them200)))
-        let card = Ui.card(Chu.T("hat"), [cot, Ui.nut(Chu.T("xong"), chinh: true) { [weak self] in self?.app.showCard(nil) }, them])
+        let card = Ui.card(Chu.T("hat"), [cot, Ui.nut(Chu.T("xong"), chinh: true) { [weak self] in self?.app.showCard(nil) }])
         card.onBack = { [weak self] in self?.app.showCard(nil) }
         app.showCard(card)
-    }
-    @objc private func them200() {
-        pr.them(200); app.showCard(nil); sfx("suong"); demSuong(pr.suong); nutTrang()
-        if dangSua { chonO(oChon) }
     }
 
     private func bamLuat() {
