@@ -18,6 +18,8 @@ final class GameController: UIViewController, AppHost, GameHost {
     /** Có quyền gửi thông báo (đọc lại mỗi lần app ra trước). */
     private var tbQuyen = false
     private var batDau = false
+    /** Cỡ cửa sổ lúc mở app (SceneDelegate đặt trước khi dựng giao diện). */
+    static var cuaSo: CGSize?
 
     init() {
         Chu.initOnce()
@@ -41,7 +43,8 @@ final class GameController: UIViewController, AppHost, GameHost {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Ui.NIGHT
-        Dp.update(UIScreen.main.bounds.size)
+        let co = GameController.cuaSo ?? UIScreen.main.bounds.size
+        Dp.update(CGSize(width: min(co.width, co.height), height: max(co.width, co.height)))   // app luôn đứng dọc, kể cả lúc mở trên iPad đang nằm ngang
         moApp()
 
         game = GameView(kit: kit, sfx: sfx)
@@ -144,8 +147,17 @@ final class GameController: UIViewController, AppHost, GameHost {
         batDau = true
     }
 
+    /** iPad (iPadOS 26 trở lên) chạy app trong cửa sổ có ba chấm điều khiển ở góc trên trái, đè lên nút lùi / Bỏ qua / số giọt sương.
+        Nới vùng an toàn phía trên để mọi màn nằm dưới ba chấm. iPhone không đổi. */
+    private func neBaCham() {
+        guard #available(iOS 26.0, *), UIDevice.current.model.hasPrefix("iPad"), let w = view.window else { return }
+        let them = max(0, w.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top - w.safeAreaInsets.top)
+        if abs(additionalSafeAreaInsets.top - them) > 0.5 { additionalSafeAreaInsets.top = them }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        neBaCham()
         let b = view.bounds, s = view.safeAreaInsets
         game.frame = b
         let tc = TopBar.cao, bc = BottomBar.cao
@@ -166,7 +178,13 @@ final class GameController: UIViewController, AppHost, GameHost {
     func vaoNen() {
         if overlay.isHidden && cardHost.isHidden { game?.doNen() }
         game?.pause(); sfx.pauseMusic()
-        if progress.vi.optInt("tb") == 1 && tbQuyen && !chuaVuon() { Nhac.lenLich(progress, levels.count) }
+        datNhac(ghi: false)
+    }
+    /** App đã xuống nền hẳn. */
+    func xuongNen() { datNhac(ghi: true) }
+    private func datNhac(ghi: Bool) {
+        guard batDau, progress.vi.optInt("tb") == 1, tbQuyen, !chuaVuon() else { return }
+        Nhac.lenLich(progress, ghi: ghi)
     }
     func raNen() {
         guard batDau else { return }
@@ -183,6 +201,8 @@ final class GameController: UIViewController, AppHost, GameHost {
 
     // ---------- đo (Do.swift) ----------
     private var moLanDau = false, daSan = false
+    /** App được mở từ trạng thái tắt hẳn bằng cách chạm lời nhắc (SceneDelegate đặt). */
+    static var moTuTb = false
     /** garden_open.source: app_open, win_card, first_time, lose_card, back_button. */
     var vuonNguon = "app_open"
     /** game_open + thuộc tính người chơi lúc mở app (moApp của bản Android). */
@@ -194,7 +214,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         Do.nguoi("tutorial_done", (0..<5).allSatisfy { progress.stars($0) > 0 } ? "1" : "0")
         let cai = (try? FileManager.default.attributesOfItem(atPath: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path)[.creationDate] as? Date) ?? Date()
         Do.su("game_open", ["language": Chu.ngu, "is_first_open": moLanDau, "max_level": maxLevel(), "dew_balance": progress.suong,
-            "source": "launcher", "days_since_install": Int(Date().timeIntervalSince(cai) / 86400)])
+            "source": GameController.moTuTb ? "notification" : "launcher", "days_since_install": Int(Date().timeIntervalSince(cai) / 86400)])
     }
     /** Màn cao nhất đã thắng (1–100). */
     private func maxLevel() -> Int { (0..<levels.count).last { progress.stars($0) > 0 }.map { $0 + 1 } ?? 0 }
@@ -211,7 +231,10 @@ final class GameController: UIViewController, AppHost, GameHost {
     private func docQuyen() {
         UNUserNotificationCenter.current().getNotificationSettings { s in
             let ok = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
-            DispatchQueue.main.async { self.tbQuyen = ok }
+            DispatchQueue.main.async {
+                self.tbQuyen = ok
+                Do.nguoi("notif_on", ok && self.progress.vi.optInt("tb") == 1 ? "1" : "0")
+            }
         }
     }
 
@@ -321,7 +344,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         case "nhac": sfx.nhacOn = bat; Prefs.set("nhac", bat); if bat { sfx.startMusic() } else { sfx.pauseMusic() }
         case "hieu": sfx.on = bat; Prefs.set("snd", bat)
         case "rung": Rung.on = bat; Prefs.set("rung", bat)
-        case "tb": if bat { batNhac(tuCaiDat: true) } else { progress.vi.put("tb", 0); progress.save(); Nhac.huy() }
+        case "tb": if bat { batNhac(tuCaiDat: true) } else { progress.vi.put("tb", 0); progress.save(); Nhac.huy(); Do.nguoi("notif_on", "0") }
         case "mohet": progress.moHet = bat; refreshTexts()
         default: break
         }
@@ -369,7 +392,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         c.getNotificationSettings { s in
             DispatchQueue.main.async {
                 switch s.authorizationStatus {
-                case .authorized, .provisional, .ephemeral: self.tbQuyen = true; self.refreshTexts()
+                case .authorized, .provisional, .ephemeral: self.tbQuyen = true; Do.nguoi("notif_on", "1"); self.refreshTexts()
                 case .denied:
                     self.tbQuyen = false
                     if tuCaiDat, let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
@@ -389,13 +412,16 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
 
     /** Thẻ mời bật lời nhắc: tối đa 2 lần (lần đầu ra vườn, rồi sau khi thắng màn 15). Đang có thẻ khác thì đợi. */
+    func moiNhac() { moiNhac(0, phien: lanVaoVuon) }
     private func moiNhac(_ lan: Int, phien: Int) {
         let v = progress.vi, hoi = v.optInt("tbh")
         if v.optInt("tb") == 1 || hoi >= 2 || hoi == 1 && progress.stars(14) == 0 { return }
         guard phien == lanVaoVuon, dangOVuon() else { return }
         if !cardHost.isHidden { if lan < 15 { after(2) { [weak self] in self?.moiNhac(lan + 1, phien: phien) } }; return }
         v.put("tbh", hoi + 1); progress.save()
-        showCard(Cards.moiNhac(app: self, bat: { [weak self] in self?.showCard(nil); self?.batNhac(tuCaiDat: false) }, sau: { [weak self] in self?.showCard(nil) }))
+        let dm = { [weak self] (b: String) in Do.su("notif_optin", ["step": b, "ask_count": hoi + 1, "max_level": self?.maxLevel() ?? 0]) }
+        showCard(Cards.moiNhac(app: self, bat: { [weak self] in dm("card_yes"); self?.showCard(nil); self?.batNhac(tuCaiDat: false) }, sau: { [weak self] in dm("card_no"); self?.showCard(nil) }))
+        dm("card_shown")
     }
 
     // ---------- màn tải ----------
@@ -610,17 +636,73 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
 }
 
-/** Lời nhắc chơi (notify/Nhac.kt của bản Android, rút gọn): một thông báo tối hôm sau lúc 20:00, huỷ khi mở app. */
+/**
+ Lời nhắc chơi (notify/Nhac.kt của bản Android): rời app thì đặt tối đa 5 thông báo trong 7 ngày, mỗi ngày tối đa 1; mở lại app thì huỷ hết.
+ 1 đủ sương trang trí (2 giờ sau, mỗi món báo một lần) · 2, 3 nhắc 19:30 tối ngày 1 và ngày 2 · 4, 5 vắng 3 ngày và 7 ngày.
+ Chưa có: báo bản cập nhật mới (notify/CapNhat.kt) vì iOS không chạy app lúc vừa cập nhật.
+ */
 enum Nhac {
-    static func lenLich(_ p: Progress, _ tong: Int) {
+    struct Tb { let loai: Int; var t: Date; let tieuDe: String; let noiDung: String }
+
+    private static let GIO = 19, PHUT = 30                           // giờ nhắc buổi tối
+    private static let YEN_TU = 21 * 60 + 30, YEN_DEN = 8 * 60 + 30  // giờ yên tĩnh 21:30–08:30
+
+    /** ghi = true khi app đã xuống nền hẳn: ghi nhớ món đã báo và câu nhắc vừa dùng.
+        Lúc app mới tạm dừng (kéo Trung tâm điều khiển, hộp thoại hệ thống) thì chỉ đặt lịch, không ghi, để không mất lượt báo món đó. */
+    static func lenLich(_ p: Progress, ghi: Bool) {
         let c = UNUserNotificationCenter.current()
         c.removeAllPendingNotificationRequests()
-        let n = UNMutableNotificationContent()
-        let man = min(p.unlocked() + 1, tong)
-        n.title = Chu.T("tb_ngay1_t", ["n": man]); n.body = Chu.T("tb_ngay1_b", ["n": man]); n.sound = .default
-        var d = Calendar.current.dateComponents([.year, .month, .day], from: Date().addingTimeInterval(86400))
-        d.hour = 20; d.minute = 0
-        c.add(UNNotificationRequest(identifier: "gp.nhac", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: d, repeats: false)))
+        for (i, tb) in dungChuoi(p, Date(), ghi: ghi).enumerated() {
+            let n = UNMutableNotificationContent()
+            n.title = tb.tieuDe; n.body = tb.noiDung; n.sound = .default
+            n.userInfo = ["tb": tb.loai]
+            var d = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: tb.t)
+            #if DEBUG
+            // bản thử: -thuTb 1 → các thông báo bắn cách nhau 8 giây sau khi rời app, để xem chữ và thử chạm
+            if UserDefaults.standard.bool(forKey: "thuTb") { d = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date().addingTimeInterval(Double(i + 1) * 8)) }
+            #endif
+            c.add(UNNotificationRequest(identifier: "gp.nhac\(tb.loai)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: d, repeats: false)))
+        }
+        if ghi { p.save() }
     }
     static func huy() { UNUserNotificationCenter.current().removeAllPendingNotificationRequests(); UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+
+    static func dungChuoi(_ p: Progress, _ now: Date, ghi: Bool) -> [Tb] {
+        var ds = [Tb]()
+        let tong = p.levels.count, daHet = p.soThang() >= tong
+        // số màn để nhắc: màn đang chơi dở; đã thắng hết thì màn đầu tiên chưa đủ 3 sao; đủ sao hết thì nil, chỉ dùng câu không có số màn
+        let man: Int? = daHet ? (0..<tong).first { p.stars($0) < 3 }.map { $0 + 1 } : p.unlocked() + 1
+        if let mon = Progress.DO.first(where: { !p.coMon(0, $0.k) }), p.suong >= mon.gia, !p.vi.j("tbm").has(mon.k) {
+            ds.append(Tb(loai: 1, t: now.addingTimeInterval(2 * 3600), tieuDe: Chu.T("tb_vuon_t"), noiDung: Chu.T("tb_vuon_b", ["s": p.suong, "mon": mon.ten])))
+            if ghi { p.vi.j("tbm").put(mon.k, 1) }
+        }
+        var cu = p.vi.optInt("tbc", -1)
+        for d in 1...2 {
+            let c = man == nil ? 1 : (0...2).filter { $0 != cu }.randomElement()!
+            cu = c
+            ds.append(Tb(loai: 1 + d, t: luc(now, d), tieuDe: Chu.T("tb_ngay\(c + 1)_t"), noiDung: Chu.T("tb_ngay\(c + 1)_b", ["n": man ?? tong])))
+        }
+        if ghi { p.vi.put("tbc", cu) }
+        ds.append(Tb(loai: 4, t: now.addingTimeInterval(3 * 86400), tieuDe: Chu.T("tb_lai3_t"), noiDung: Chu.T("tb_lai3_b", ["n": man ?? tong])))
+        ds.append(Tb(loai: 5, t: now.addingTimeInterval(7 * 86400), tieuDe: Chu.T("tb_lai7_t"), noiDung: man.map { Chu.T("tb_lai7_b", ["n": $0]) } ?? Chu.T("tb_ngay2_b")))
+        for i in ds.indices { ds[i].t = yen(ds[i].t) }
+        // mỗi ngày tối đa một: ưu tiên Khu vườn, sau đó thông báo có số lớn hơn
+        return Dictionary(grouping: ds) { Calendar.current.startOfDay(for: $0.t) }.values
+            .compactMap { cung in cung.first { $0.loai == 1 } ?? cung.max { $0.loai < $1.loai } }.sorted { $0.t < $1.t }
+    }
+
+    /** d ngày sau, lúc 19:30. */
+    private static func luc(_ t: Date, _ d: Int) -> Date {
+        let c = Calendar.current
+        return c.date(bySettingHour: GIO, minute: PHUT, second: 0, of: c.date(byAdding: .day, value: d, to: t)!)!
+    }
+    /** Giờ yên tĩnh: sáng sớm dời sang 19:30 cùng ngày, đêm muộn dời sang 19:30 hôm sau. */
+    private static func yen(_ t: Date) -> Date {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: t), p = c.hour! * 60 + c.minute!
+        return p < YEN_DEN ? luc(t, 0) : p > YEN_TU ? luc(t, 1) : t
+    }
+
+    /** Loại thông báo và ngày trong chuỗi, cho notification_open (loaiTb, ngayTb của Do.kt). */
+    static func loai(_ id: Int) -> String { id == 1 ? "garden" : id <= 3 ? "evening" : "comeback" }
+    static func ngay(_ id: Int) -> Int { [1: 0, 2: 1, 3: 2, 4: 3][id] ?? 7 }
 }

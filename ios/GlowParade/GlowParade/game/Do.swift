@@ -58,6 +58,9 @@ enum Do {
         }
         gan.append((name, m)); if gan.count > 50 { gan.removeFirst() }
         if debug { print("[Do] \(name) {" + thuTu.map { "\($0)=\(m[$0]!)" }.joined(separator: ", ") + "}") }
+        #if DEBUG
+        if name == "game_open" || name == "notification_open" { NSLog("[Do] %@ %@", name, "\(m)") }   // print mất khi app được mở từ thông báo, nhật ký hệ thống thì còn
+        #endif
         guard let f = fb else { return }
         let sel = NSSelectorFromString("logEventWithName:parameters:")
         if f.responds(to: sel) { f.perform(sel, with: name, with: m as NSDictionary) }

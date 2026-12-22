@@ -43,6 +43,11 @@ final class GioiThieu: UIView {
 
     // ---------- cảnh ----------
     private let canhV = UIView()
+    /** iPad: ảnh nền lật gương nối hai bên cảnh. */
+    private let nenBen = [UIImageView(), UIImageView()]
+    /** Khung cảnh 390 × 790 trên màn: iPhone là cả màn, iPad nằm giữa. */
+    private var rongC: CGFloat { Dp.rongCanh(bounds.size) }
+    private var lechC: CGFloat { (bounds.width - rongC) / 2 }
     private let nen = UIImageView()
     private let duoiV = UIView(), trenV = UIView()
     private let san = CALayer(), tren = CALayer()          // khung 390 × 790, kéo giãn ra cả màn hình
@@ -76,7 +81,7 @@ final class GioiThieu: UIView {
 
     init(kit: Kit, sfx: Sfx, trang: Int) {
         self.kit = kit; self.sfx = sfx
-        super.init(frame: UIScreen.main.bounds)
+        super.init(frame: CGRect(origin: .zero, size: Dp.man))
         backgroundColor = UIColor(hex: "#0B142C")
         accessibilityViewIsModal = true
 
@@ -84,6 +89,7 @@ final class GioiThieu: UIView {
         canhV.isUserInteractionEnabled = false
         nen.contentMode = .scaleToFill
         canhV.addSubview(nen)
+        for v in nenBen { v.contentMode = .scaleToFill; v.isHidden = true; canhV.addSubview(v) }
         for v in [duoiV, trenV] { v.isUserInteractionEnabled = false; v.backgroundColor = .clear }
         canhV.addSubview(duoiV)
         fx.isOpaque = false; fx.backgroundColor = .clear; fx.isUserInteractionEnabled = false
@@ -101,7 +107,7 @@ final class GioiThieu: UIView {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var r: [Int: UIImage] = [:]
             for k in 0..<5 { if let i = Res.image("mo/obnen\(k).webp")?.preparingForDisplay() { r[k] = i } }
-            DispatchQueue.main.async { guard let s = self else { return }; for (k, i) in r { s.nenAnh[k] = i }; s.nen.image = s.nenAnh[max(0, s.page)] }
+            DispatchQueue.main.async { guard let s = self else { return }; for (k, i) in r { s.nenAnh[k] = i }; s.nen.image = s.nenAnh[max(0, s.page)]; for v in s.nenBen { v.image = s.nen.image } }
         }
 
         // hàng trên: Bỏ qua (trái), loa (phải)
@@ -174,22 +180,29 @@ final class GioiThieu: UIView {
         super.layoutSubviews()
         let W = bounds.width, H = bounds.height, sa = safeAreaInsets
         guard W > 10, H > 10 else { return }
-        for v in [canhV, nen, duoiV, fx, trenV, toi] { v.frame = bounds }
+        let W0 = rongC, X0 = lechC
+        for v in [canhV, fx, toi] { v.frame = bounds }
+        for v in [nen, duoiV, trenV] { v.frame = CGRect(x: X0, y: 0, width: W0, height: H) }
+        for (i, v) in nenBen.enumerated() {
+            v.isHidden = X0 < 1; v.transform = .identity
+            v.frame = CGRect(x: i == 0 ? X0 - W0 * Dp.GIAN + 0.5 : X0 + W0 - 0.5, y: 0, width: W0 * Dp.GIAN, height: H)
+            v.transform = CGAffineTransform(scaleX: -1, y: 1)
+        }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for l in [san, tren] { l.position = .zero; l.setAffineTransform(CGAffineTransform(scaleX: W / 390, y: H / 790)) }
+        for l in [san, tren] { l.position = .zero; l.setAffineTransform(CGAffineTransform(scaleX: W0 / 390, y: H / 790)) }
         CATransaction.commit()
         // hàng trên
-        let ht = min(48, max(42, 0.061 * H))
-        boQua.label.font = .systemFont(ofSize: 16, weight: .black)
-        let bw = max(84, boQua.label.intrinsicContentSize.width + 30)
-        cao(boQua, ht); boQua.frame = CGRect(x: 15, y: sa.top + 10, width: bw, height: ht)
-        cao(loa, ht); loa.frame = CGRect(x: W - 15 - ht, y: sa.top + 10, width: ht, height: ht)
+        let ht = min(px(48), max(42, 0.061 * H))
+        boQua.label.font = .systemFont(ofSize: px(16), weight: .black)
+        let bw = max(px(84), boQua.label.intrinsicContentSize.width + px(30))
+        cao(boQua, ht); boQua.frame = CGRect(x: px(15), y: sa.top + px(10), width: bw, height: ht)
+        cao(loa, ht); loa.frame = CGRect(x: W - px(15) - ht, y: sa.top + px(10), width: ht, height: ht)
         let li = ht * 0.76   // 21/12: loa 76% nút
         loaAnh.frame = CGRect(x: (ht - li) / 2, y: (ht - li) / 2 - 1.5, width: li, height: li)
         // nút dưới cùng
-        let hn = min(57, max(46, 0.0645 * H))
-        tiep.label.font = .systemFont(ofSize: min(21, max(17, 0.049 * W)), weight: .black)
-        cao(tiep, hn); tiep.frame = CGRect(x: 0.12 * W, y: H - max(0.0425 * H, sa.bottom + 12) - hn, width: 0.76 * W, height: hn)
+        let hn = min(px(57), max(46, 0.0645 * H))
+        tiep.label.font = .systemFont(ofSize: min(px(21), max(17, 0.049 * W0)), weight: .black)
+        cao(tiep, hn); tiep.frame = CGRect(x: X0 + 0.12 * W0, y: H - max(0.0425 * H, sa.bottom + 12) - hn, width: 0.76 * W0, height: hn)
         // tên trang và câu dưới
         h2.font = .systemFont(ofSize: page == 0 ? min(0.0612 * W, 0.031 * H) : min(0.0715 * W, 0.0358 * H), weight: .black)
         p.font = .systemFont(ofSize: min(0.047 * W, 0.0232 * H), weight: .heavy)
@@ -205,14 +218,14 @@ final class GioiThieu: UIView {
         // chấm trang
         let bh = 0.047 * H
         buoc.frame = CGRect(x: 0, y: H * (1 - 0.116) - bh, width: W, height: bh)
-        for (i, b) in buocs.enumerated() { b.frame = CGRect(x: W / 2 - 60 + CGFloat(i) * 30, y: 0, width: 30, height: bh) }
+        for (i, b) in buocs.enumerated() { b.frame = CGRect(x: W / 2 - px(60) + CGFloat(i) * px(30), y: 0, width: px(30), height: bh) }
         veCham()
         // vùng chạm hai đèn
-        for (i, b) in denNut.enumerated() { b.frame = CGRect(x: 0.65 * W, y: (i == 0 ? 0.348 : 0.516) * H, width: 0.24 * W, height: 0.17 * H) }
+        for (i, b) in denNut.enumerated() { b.frame = CGRect(x: X0 + 0.65 * W0, y: (i == 0 ? 0.348 : 0.516) * H, width: 0.24 * W0, height: 0.17 * H) }
         // bảng chọn ngôn ngữ và đom đóm to ló trên mép bảng
         if let c = bang {
             bangRong?.constant = min(dp(346), W * 0.92)
-            let hb = min(53, max(40, 0.061 * H))
+            let hb = min(px(53), max(40, 0.061 * H))
             for n in ngus { cao(n, hb); n.label.font = .systemFont(ofSize: min(0.047 * W, 0.024 * H), weight: .black) }
             c.layoutIfNeeded()
             let s = c.frame.width * 0.32
@@ -223,8 +236,8 @@ final class GioiThieu: UIView {
     private func veCham() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for (i, c) in chams.enumerated() {
-            let b = buocs[i].bounds, on = i + 1 == page, w: CGFloat = on ? 23 : 9
-            c.frame = CGRect(x: (b.width - w) / 2, y: (b.height - 9) / 2, width: w, height: 9)
+            let b = buocs[i].bounds, on = i + 1 == page, w: CGFloat = px(on ? 23 : 9)
+            c.frame = CGRect(x: (b.width - w) / 2, y: (b.height - px(9)) / 2, width: w, height: px(9)); c.cornerRadius = px(4.5)
             c.colors = on ? [UIColor(hex: "#FFF8AF").cgColor, UIColor(hex: "#FFAE38").cgColor] : [UIColor(hex: "#57658D").cgColor, UIColor(hex: "#57658D").cgColor]
             c.shadowColor = UIColor(hex: "#FFA340").cgColor; c.shadowRadius = 4.5; c.shadowOffset = .zero; c.shadowOpacity = on ? 0.47 : 0
         }
@@ -264,7 +277,7 @@ final class GioiThieu: UIView {
         tiep.isHidden = n == -1; chuV.isHidden = n == -1
         for b in denNut { b.isHidden = n != 2 }
         toi.isHidden = n != -1; ongV.isHidden = n != -1
-        nen.image = nenAnh[max(0, n)]
+        nen.image = nenAnh[max(0, n)]; for v in nenBen { v.image = nen.image }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         dungNha(max(0, n)); dungDom(max(0, n)); dungNoi(n)
         CATransaction.commit()
@@ -292,8 +305,8 @@ final class GioiThieu: UIView {
         s.frame = canhV.frame; s.isUserInteractionEnabled = false
         insertSubview(s, aboveSubview: canhV)
         let q = CALayer(); q.contents = CanhThang.quang("#ffde94", 256); q.compositingFilter = "plusL"
-        let sx = bounds.width / 390, sy = bounds.height / 790
-        q.frame = CGRect(x: (195 - 400) * sx, y: (385 - 400) * sy, width: 800 * sx, height: 800 * sy); q.opacity = 0
+        let sx = rongC / 390, sy = bounds.height / 790
+        q.frame = CGRect(x: lechC + (195 - 400) * sx, y: (385 - 400) * sy, width: 800 * sx, height: 800 * sy); q.opacity = 0
         canhV.layer.addSublayer(q)
         let a = CAKeyframeAnimation(keyPath: "opacity")
         a.values = (0...12).map { NSNumber(value: Double(0.22 * sin(.pi * GioiThieu.ease(CGFloat($0) / 12)))) }
@@ -339,7 +352,7 @@ final class GioiThieu: UIView {
     // ---------- trang chọn ngôn ngữ ----------
     private func dungBang(hieuUng: Bool) {
         bang?.removeFromSuperview()
-        let ds = UIStackView(); ds.axis = .vertical; ds.spacing = min(11, max(6, 0.011 * bounds.height))
+        let ds = UIStackView(); ds.axis = .vertical; ds.spacing = min(px(11), max(6, 0.011 * bounds.height))
         ngus = []
         for (m, ten) in Chu.ngus {
             let n = Nut(ten, kieu: .tim) { [weak self] in self?.chonNgu(m) }
@@ -542,6 +555,12 @@ final class GioiThieu: UIView {
             for row in 0..<2 {
                 let l = CALayer(); l.frame = CGRect(x: 0, y: 0, width: 390, height: 790); l.opacity = 0
                 l.contents = row < GioiThieu.matAnh.count ? GioiThieu.matAnh[row] : nil
+                if lechC >= 1 {   // iPad: phần tối phủ luôn hai bên cảnh
+                    for x in [CGFloat(-390), 390] {   // kéo dài cột điểm ngoài cùng của mặt nạ
+                        let b = CALayer(); b.frame = CGRect(x: x, y: 0, width: 390, height: 790)
+                        b.contentsRect = CGRect(x: x < 0 ? 0.002 : 0.994, y: 0, width: 0.004, height: 1); b.contents = l.contents; l.addSublayer(b)
+                    }
+                }
                 tren.addSublayer(l); mats.append(l)
             }
             if GioiThieu.matAnh.count < 2 {
@@ -550,7 +569,7 @@ final class GioiThieu: UIView {
                     DispatchQueue.main.async {
                         GioiThieu.matAnh = a.compactMap { $0 }
                         guard let s = self, s.page == 2, s.mats.count == 2, GioiThieu.matAnh.count == 2 else { return }
-                        for (i, l) in s.mats.enumerated() { l.contents = GioiThieu.matAnh[i] }
+                        for (i, l) in s.mats.enumerated() { l.contents = GioiThieu.matAnh[i]; l.sublayers?.forEach { $0.contents = l.contents } }
                     }
                 }
             }
@@ -790,7 +809,7 @@ final class GioiThieu: UIView {
     }
     private func veFx(_ g: CGContext) {
         guard fxCo, bounds.width > 0 else { return }
-        g.scaleBy(x: bounds.width / 390, y: bounds.height / 790)
+        g.translateBy(x: lechC, y: 0); g.scaleBy(x: rongC / 390, y: bounds.height / 790)
         let t = tFx
         switch page {
         case 2:

@@ -1151,7 +1151,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         quang(nha, UIColor(255, 196, 96), 0.65, dp(11))
         // bố cục theo tỉ lệ của .mung trên web: nhà cao 47% cách trên 9%; dãy đèn cao 40%, cách đáy 7%, hai bên 4%; đom đóm cao 17%
         // cao như .mung của web: min(46% màn hình, 320); màn thấp (≤ 700) thì 230
-        let Hdp = UIScreen.main.bounds.height / dp(1)
+        let Hdp = Dp.man.height / dp(1)
         let canh = oCanh(Hdp <= 700 ? 230 : min(Hdp * 0.46, 320)) { v, b in
             v.viewWithTag(77)?.bounds = CGRect(x: 0, y: 0, width: b.height * 1.6, height: b.height * 1.6)
             v.viewWithTag(77)?.center = CGPoint(x: b.midX, y: b.midY)
@@ -1319,7 +1319,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         let mon = UIImageView(image: art.anhNho(QUA)); mon.contentMode = .scaleAspectFit
         var dd = [UIImageView]()
         // .hqua cao 210, món cao 176; màn thấp (≤ 700) thì 170 và 140
-        let thap = UIScreen.main.bounds.height / dp(1) <= 700, mh = dp(thap ? 140 : 176)
+        let thap = Dp.man.height / dp(1) <= 700, mh = dp(thap ? 140 : 176)
         let hinh = oCanh(thap ? 170 : 210) { v, b in
             v.viewWithTag(77)?.bounds = CGRect(x: 0, y: 0, width: b.height * 1.6 * 1.1, height: b.height * 1.6 * 1.1)
             v.viewWithTag(77)?.center = CGPoint(x: b.midX, y: b.midY)
@@ -1390,6 +1390,7 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
             self.dongTrang(); self.nutChoi()
             self.nhanLai(nhip: false)
             self.bao(Chu.T("daco", ["t": Progress.DOK[self.QUA]?.ten ?? self.QUA]), 2.4)
+            self.hen(3.2) { [weak self] in self?.app.moiNhac() }   // phần giới thiệu vườn vừa xong: mời bật lời nhắc
             self.hen(1.5) { [weak self] in
                 guard let self = self, !self.dangSua, self.vA == nil else { return }
                 self.cuonToi(self.art.V.choJ(max(0, self.toi()) % self.VM).y - 1.2, true)
