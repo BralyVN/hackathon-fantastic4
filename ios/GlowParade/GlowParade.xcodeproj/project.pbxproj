@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		C2000000000000000000000A /* assets in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000006 /* assets */; };
+		C20000000000000000000022 /* FirebaseAnalyticsCore in Frameworks */ = {isa = PBXBuildFile; productRef = C20000000000000000000021 /* FirebaseAnalyticsCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,6 +30,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C20000000000000000000022 /* FirebaseAnalyticsCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -72,6 +74,9 @@
 				C20000000000000000000005 /* GlowParade */,
 			);
 			name = GlowParade;
+			packageProductDependencies = (
+				C20000000000000000000021 /* FirebaseAnalyticsCore */,
+			);
 			productName = GlowParade;
 			productReference = C20000000000000000000008 /* GlowParade.app */;
 			productType = "com.apple.product-type.application";
@@ -95,6 +100,9 @@
 			);
 			mainGroup = C20000000000000000000002;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C20000000000000000000020 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = C20000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -173,7 +181,11 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.braly.hackathon.fireflymaze;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.braly.glowparade;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
@@ -195,7 +207,11 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.braly.hackathon.fireflymaze;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.braly.glowparade;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -224,6 +240,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		C20000000000000000000020 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.3.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C20000000000000000000021 /* FirebaseAnalyticsCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C20000000000000000000020 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAnalyticsCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = C20000000000000000000001 /* Project object */;
 }
