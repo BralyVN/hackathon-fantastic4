@@ -10,7 +10,7 @@ protocol GameHost: AnyObject {
     func haptic(_ style: String)
     func won(_ stars: Int)
     /** Hết đốm sáng. mau: màu các đàn chưa về; thieu > 0: chỉ còn thiếu bấy nhiêu chạm; tang: lần thua này được tặng 1 gợi ý. */
-    func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool)
+    func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool, _ tangDom: Bool)
     /** Thông báo ngắn nổi trên sân, tự tắt. */
     func bao(_ text: String)
     /** Hết gợi ý mà còn đường: mời đổi hạt sương lấy 1 gợi ý. */
@@ -30,7 +30,6 @@ protocol GameHost: AnyObject {
 }
 
 private let TICK = 1.0 / 60
-private let DU = 3          // số đốm sáng dư so với số chạm ít nhất (3 đốm = 3 sao)
 private let CD: CGFloat = 1.40      // đèn lồng cao bao nhiêu ô
 private let NR: CGFloat = 2.45      // nhà nấm rộng bao nhiêu ô
 private let CDD: CGFloat = 0.98     // đầu đàn cao bao nhiêu ô
@@ -62,6 +61,10 @@ final class GameView: UIView {
     private var winT: Double = -1
     private var outT: Double = -1
     private var them = 0
+    /** Lượt được tặng vì đã thua màn này nhiều lần (TrinhDo.thuaTang); không làm tăng sao. */
+    private var tang2 = 0
+    /** Bản đồ, số lượt của lượt chơi này, chốt lúc vào màn theo nhóm người chơi: trong lượt chỉ đọc par / ket / bản đồ từ đây. */
+    private(set) var ban: BanChoi!
     private var luiCon = Progress.LUI
     private var hintWait = false
     private var plan: [Int]?
@@ -346,7 +349,7 @@ final class GameView: UIView {
     private var led: Bool { levels[li].tay }
     var isTutorial: Bool { led }
     /** Giới hạn lượt chạm (0 = không giới hạn, ở 5 màn dạy luật). */
-    var han: Int { led ? 0 : levels[li].par + DU + them }
+    var han: Int { led ? 0 : ban.par + ban.du + them + tang2 }
     var sparks: Int { han - taps }
     var lostTaps: Int { mat }
     var goiCon: Int { led || Progress.GY_VOHAN ? -1 : progress.conGoi(li) }
@@ -360,14 +363,27 @@ final class GameView: UIView {
     /** Màu các đàn (cho hàng biểu tượng trên thanh trên): (màu, đã về nhà chưa). */
     func danMau() -> [(Int, Bool)] { S.s.indices.filter { S.s[$0].st != St.MERGED && S.s[$0].st != St.UNBORN }.map { (S.s[$0].q, S.s[$0].st == St.HOME && !choChip.contains($0)) } }
 
-    /** Số sao: có giới hạn lượt thì còn 3 đốm trở lên = 3 sao, 2 = 2 sao, 1 = 1 sao. */
+    /** Số sao: thắng đúng số chạm ít nhất = 3 sao, thừa 1 chạm = 2 sao, thừa nữa = 1 sao, ở mọi bản chơi. Đã mua thêm đốm thì 1 sao. */
     func stars() -> Int {
-        if han > 0 { return max(1, min(3, sparks)) }
-        let p = levels[li].par
+        if han > 0 { return ban.sao(con: sparks, tang: tang2, mua: them > 0) }
+        let p = ban.par
         let three = p < 8 ? p + 1 : p < 12 ? p + 2 : p + 3
         let two = Int(ceil(Double(p) * 1.6)) + 1
         return taps <= three ? 3 : taps <= two ? 2 : 1
     }
+
+    /** Số sao sáng trên thanh lượt: thắng ở lượt này được bấy nhiêu, nên lúc thắng sao không nhảy. Hết lượt mà chưa thắng: 0. */
+    func saoHien() -> Int { Engine.won(S) ? stars() : rest && sparks < 1 ? 0 : saoKhi(sparks) }
+    private func saoKhi(_ con: Int) -> Int { ban.sao(con: con, tang: tang2, mua: them > 0) }
+    /** Số đốm tròn sáng khi còn con lượt: hết đốm (đủ số chạm ít nhất, cộng lượt được tặng) rồi mới tới sao. Đã mua thêm: một sao là lượt cuối, còn lại là đốm. */
+    private func domKhi(_ con: Int) -> Int { max(0, con - (them > 0 ? 1 : ban.du)) }
+    var domHien: Int { domKhi(sparks) }
+    /** Tổng số ô đốm tròn của ván. */
+    var domTong: Int { domKhi(han) }
+    /** Ô của thanh lượt vừa dùng cho lần chạm này (0..2 là sao): đốm ngoài cùng, hết đốm thì sao ngoài cùng. */
+    var oVuaDung: Int { let d = domKhi(sparks + 1); return d > 0 ? 2 + d : max(0, saoKhi(sparks + 1) - 1) }
+    /** Đang bay ở lượt cuối: không thắng là thua, sao ngoài cùng nhịp sáng. */
+    var saoSapTat: Bool { luotBay && sparks < 1 }
 
     func canUndo() -> Bool {
         if coDay { return dayLui && !stack.isEmpty }
@@ -401,7 +417,7 @@ final class GameView: UIView {
         luotMo = false
         Do.su("level_end", ["result": kq, "success": kq == "win", "level": li + 1, "attempt": luotLan, "is_replay": luotLai,
             "theme": li / 20 + 1, "is_hard": levels[li].dinh, "duration_sec": choiGiay, "first_tap_sec": tap1 >= 0 ? Int(tap1) : nil,
-            "taps": taps, "taps_min": levels[li].par, "wrong_taps": saiN0, "sparks_left": han > 0 ? max(0, sparks) : nil,
+            "taps": taps, "taps_min": ban.par, "wrong_taps": saiN0, "sparks_left": han > 0 ? max(0, sparks) : nil,
             "stars": kq == "win" ? stars() : 0, "undo_count": luiN, "hint_count": goiN, "preview_count": xemN,
             "web_count": mangN, "stuck_count": ketN, "bought_sparks": them, "near_miss": kq == "lose" && (1...Progress.THEM).contains(thieu), "gift_hint": tang])
     }
@@ -421,10 +437,11 @@ final class GameView: UIView {
         if luotMo { ketLuot(nguon == "restart" ? "restart" : "quit") }
         li = (i + levels.count) % levels.count
         loadId += 1
-        L = Engine.parse(levels[li].map)
+        ban = progress.td.chot(li)
+        L = Engine.parse(ban.map)
         S = Engine.start(L)
         taps = 0; mat = 0; stack.removeAll(); nhayLui = false; nhayLai = false; over = false; rest = true; stuckT = 0; acc = 0; winT = -1; outT = -1
-        them = themCho; luiCon = Progress.LUI; khoN = 0; yenT = 0
+        them = themCho; tang2 = !led && progress.thua(li) >= progress.td.thuaTang ? TrinhDo.TANG : 0; luiCon = Progress.LUI; khoN = 0; yenT = 0
         forget(); hintWait = false; hold = nil; downLamp = -1
         K = led || L.W > 9 ? 8 : L.H > 11 ? 10 : 11
         glow = Array(repeating: 0, count: L.lamps.count)
@@ -645,10 +662,44 @@ final class GameView: UIView {
 
     /** Hết đường về nhà từ đây: nháy Lùi lại; không lùi được nữa thì nháy Chơi lại. */
     private func chiLui() {
-        let lai = han > 0 && (levels[li].par + mat > han || stack.isEmpty) || !led && luiCon < 1 && !Engine.lost(S)
+        let lai = han > 0 && (ban.par + mat > han || stack.isEmpty) || !led && luiCon < 1 && !Engine.lost(S)
         host?.bao(Chu.T(lai ? "nenlai" : "luimot")); host?.haptic("rigid")
         nhayLui = !lai && !stack.isEmpty; nhayLai = lai
         host?.hud()
+    }
+
+    /** Bản thử cho máy tự chơi (-choiDai) thì không chấm trình độ, để không đổi nhóm của người đang dùng máy. */
+    private var chamDiem: Bool {
+        #if DEBUG
+        return !DoDai.bat
+        #else
+        return true
+        #endif
+    }
+
+    /** Vướng mạng nhện hoặc kẹt đủ số lần thì lắc nút Gợi ý (nhóm Đang học: ngay lần đầu). */
+    private func laKho(_ ly: String) {
+        khoN += 1
+        if khoN >= progress.td.khoLac { khoN = 0; lacGY += 1; nhacGoiY(ly) }
+    }
+
+    /** Màn có đèn hẹn giờ, nến hay cổng có thể kẹt: đàn vừa dừng thì bộ giải xem thử, hết đường về thì báo ngay (xetKet của bản Android). */
+    private func xetKet() {
+        guard ban.ket, !led, !over, taps > 0, sparks > 0, !Engine.won(S) else { return }
+        calc += 1
+        let id = calc, Lc = L!, st = S.copy()
+        worker.async { [weak self] in
+            let r = Engine.solve(Lc, st, cap: 250000)
+            guard r.path == nil, !r.cap else { return }
+            DispatchQueue.main.async {
+                guard let self = self, id == self.calc, !self.over, self.rest else { return }
+                self.ketN += 1; self.laKho("stuck")
+                self.host?.say(Chu.T("ket"), warn: true); self.host?.haptic("rigid"); self.sfx.play("off", vol: 0.7)
+                let lai = self.luiCon < 1 || self.stack.isEmpty
+                self.nhayLui = !lai; self.nhayLai = lai
+                self.host?.hud()
+            }
+        }
     }
 
     /** Màn dạy luật: tự tìm đường và đặt bàn tay chỉ vào đèn cần chạm. */
@@ -1190,11 +1241,11 @@ final class GameView: UIView {
     }
 
 
-    /** Ngồi yên 15 giây (màn thường): lắc nút Gợi ý để mời bấm. */
+    /** Ngồi yên 15 giây (nhóm Đang học: 8 giây) ở màn thường: lắc nút Gợi ý để mời bấm. */
     private func demYen(_ dt: Double) {
         if led || !rest || over || winT >= 0 || hold != nil || (host?.coThe() ?? false) { yenT = 0; return }
         yenT += dt
-        if yenT >= 15 { yenT = 0; lacGY += 1; nhacGoiY("idle"); host?.hud() }
+        if yenT >= progress.td.yenLac { yenT = 0; lacGY += 1; nhacGoiY("idle"); host?.hud() }
     }
 
     /** Có đàn sẽ bay thẳng vào mạng nhện nếu bật đèn j không. */
@@ -1430,7 +1481,7 @@ final class GameView: UIView {
             for _ in 0..<16 { let a = CGFloat.random(in: 0...6.283); spark(x + cos(a) * 0.35, y + sin(a) * 0.35, cos(a) * 0.8, sin(a) * 0.8, 0.8, -1) }
             lop?.mang(CGPoint(x: x, y: y), w.q)
             mangN += 1
-            khoN += 1; if khoN >= 2 { khoN = 0; lacGY += 1; nhacGoiY("web") }
+            laKho("web")
             over = true; stuckT = led ? 0 : 1.7
             sfx.play("mac", pan: pan(w.c)); host?.haptic("mang"); host?.say(Chu.T("mang"), warn: true); host?.hud()
         case "exit":   // tới ô trước cửa: cửa bắt đầu hút (pullThroughDoor)
@@ -1443,6 +1494,7 @@ final class GameView: UIView {
             host?.hud()
             if Engine.won(S) {
                 ketLuot("win")
+                if chamDiem { progress.td.thang(ban, cham: taps, goi: goiN) }
                 over = true; winT = 0; cue = -1
                 host?.say(Chu.T("vehet"), warn: false)
                 let i = li, id = loadId, st = stars()
@@ -1500,7 +1552,7 @@ final class GameView: UIView {
                 let mv = Engine.step(L, S, K) { [weak self] e, k, m in self?.events(e, k, m) }
                 if let truoc = truoc { for k in S.s.indices where k < truoc.count { let a = truoc[k], b2 = S.s[k].c; if a != b2 && L.vong.contains(a) && L.vong.contains(b2) { ccSu("vong", ra: b2) } } }
                 if cc != nil && L.cong.contains(true) { let mo = Engine.moCong(L, S); if mo && !ccMo { ccSu("congmo") }; ccMo = mo }
-                if !mv && !rest { rest = true; if hintWait { hint() } else if led && !coDay { tuChi() }; host?.hud() }
+                if !mv && !rest { rest = true; if hintWait { hint() } else if led && !coDay { tuChi() } else { xetKet() }; host?.hud() }
                 if mv { rest = false }
                 if L.vong.count == 2 { let nx = nhipCong(); acc *= nx / r; r = nx }
             }
@@ -1517,11 +1569,13 @@ final class GameView: UIView {
             over = true; outT = 0; sfx.play("lui", rate: 0.62); host?.haptic("rigid"); forget(); host?.hud()
             lop?.hetDom(danTrenBan(), rong: L.W)
             let mau = conLai()
-            // thua lần 2, 4, 6… thì tặng 1 gợi ý, cộng khi vào lại màn
+            // chấm trước (nhóm có thể vừa đổi) rồi mới xét quà theo nhóm: gợi ý mỗi 2 lần thua, thêm 2 lượt từ lần thua thứ 3 (Đang học: mỗi lần, từ lần 2)
+            if chamDiem { progress.td.thua(ban) }
             let ph = progress.phuM(li); ph.put("t", ph.optInt("t") + 1)
-            let tang = ph.optInt("t") % 2 == 0 && !Progress.GY_VOHAN
+            let tang = ph.optInt("t") % progress.td.moiGoi == 0 && !Progress.GY_VOHAN
             if tang { ph.put("x", ph.optInt("x") + 1) }
             progress.save()
+            let tangDom = tang2 == 0 && ph.optInt("t") >= progress.td.thuaTang   // chỉ báo ở lần đầu được tặng
             calc += 1
             let id = calc, Lc = L!, st = S.copy()
             worker.async { [weak self] in
@@ -1531,7 +1585,7 @@ final class GameView: UIView {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
                     guard let self = self, id == self.calc, self.over, self.outT >= 0 else { return }
                     self.ketLuot("lose", thieu: thieu, tang: tang)
-                    self.host?.outOfTaps(mau, thieu, tang)
+                    self.host?.outOfTaps(mau, thieu, tang, tangDom)
                 }
             }
         }

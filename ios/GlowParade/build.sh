@@ -6,7 +6,7 @@
 # Gỡ bản cũ trước khi cài: dữ liệu chơi trên máy bị xoá, máy nào cũng bắt đầu từ Màn 1.
 set -euo pipefail
 cd "$(dirname "$0")"
-BUNDLE=com.braly.hackathon.fireflymaze
+BUNDLE=com.braly.glowparade
 DD="${DERIVED_DATA:-/tmp/glowparade-build}"
 
 if [[ "${1:-}" == "sim" ]]; then

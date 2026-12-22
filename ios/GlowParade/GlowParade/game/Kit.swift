@@ -186,7 +186,12 @@ final class Sfx {
     var on = true
     /** Nhạc nền. */
     var nhacOn = true
-    var amBat: Bool { on || nhacOn }
+    var amBat: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "hienLoa") { return true }   // -hienLoa 1: vẽ loa bật để chụp ảnh store, tiếng vẫn tắt
+        #endif
+        return on || nhacOn
+    }
 
     /** Tạo 57 trình phát trên luồng chính mất hơn 1 giây lúc mở app (đo trên máy ảo), nên nạp ở luồng nền:
      tiếng của màn tải (sương, chuông) trước, mỗi tiếng xong là dùng được ngay; tiếng chưa nạp xong thì bỏ qua lần phát đó. */

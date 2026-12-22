@@ -29,6 +29,8 @@ protocol AppHost: AnyObject {
     func doiCaiDat(_ k: String, _ bat: Bool)
     /** Khu vườn đang mở. */
     func dangOVuon() -> Bool
+    /** Mời bật lời nhắc chơi (tối đa 2 lần, tự bỏ qua khi chưa tới lượt). */
+    func moiNhac()
     /** Mở cảnh giới thiệu toàn màn hình: -1 trang chọn ngôn ngữ, 1–4 bốn trang giới thiệu. */
     func moGioiThieu(_ trang: Int)
 }

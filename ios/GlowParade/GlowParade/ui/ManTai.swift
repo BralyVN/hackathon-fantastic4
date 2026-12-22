@@ -8,6 +8,7 @@ final class ManTai: UIView {
     private let kit: Kit
     private let calm = UIAccessibility.isReduceMotionEnabled
     private var dai: CGFloat { calm ? 0.72 : 2.48 }
+    private let nenBen = [CALayer(), CALayer()], vuonBen = [CALayer(), CALayer()]
     private let nenL = CALayer(), vuonL = CALayer(), logoL = CALayer(), nang = CALayer()
     private let quat = [CALayer(), CALayer()]
     private let sau = Ve(), truoc = Ve(), loe = Ve(), dongHo = Ve()
@@ -60,6 +61,7 @@ final class ManTai: UIView {
         isAccessibilityElement = true; accessibilityLabel = Chu.T("dangtai"); accessibilityTraits = .updatesFrequently
         nenL.contents = ManTai.ANH["nen"]?.cgImage; nenL.contentsGravity = .resize
         layer.addSublayer(nenL)
+        for l in nenBen { l.contents = nenL.contents; l.contentsGravity = .resize; l.isHidden = true; layer.addSublayer(l) }
         for q in quat { q.compositingFilter = "screenBlendMode"; q.opacity = 0; layer.addSublayer(q) }
         // hai quạt tia tính từng điểm ảnh: làm ở luồng nền để khung đầu hiện ngay, xong thì gắn vào (lúc đó mặt trời còn mờ)
         if !calm {
@@ -79,6 +81,7 @@ final class ManTai: UIView {
         addSubview(sau)
         vuonL.contents = ManTai.ANH["vuon"]?.cgImage; vuonL.contentsGravity = .resize
         layer.addSublayer(vuonL)
+        for l in vuonBen { l.contents = vuonL.contents; l.contentsGravity = .resize; l.isHidden = true; layer.addSublayer(l) }
         addSubview(truoc)
         logoL.contents = ManTai.ANH["logo"]?.cgImage; logoL.contentsGravity = .resize; logoL.minificationFilter = .trilinear
         layer.addSublayer(logoL)
@@ -108,9 +111,16 @@ final class ManTai: UIView {
         key = k
         R = min(W / 390, H / 844); offX = (W - 390 * R) / 2; offY = (H - 844 * R) / 2
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        nenL.frame = bounds
+        let W0 = Dp.rongCanh(bounds.size), X0 = (W - W0) / 2   // iPad: ảnh giữ đúng dáng, hai bên nối ảnh lật gương
+        nenL.frame = CGRect(x: X0, y: 0, width: W0, height: H)
         let gy = H * 1547 / 2532
-        vuonL.frame = CGRect(x: 0, y: gy, width: W, height: H - gy)
+        vuonL.frame = CGRect(x: X0, y: gy, width: W0, height: H - gy)
+        for (goc, ben) in [(nenL, nenBen), (vuonL, vuonBen)] {
+            for (i, l) in ben.enumerated() {
+                l.isHidden = X0 < 1; l.transform = CATransform3DIdentity
+                l.frame = CGRect(x: i == 0 ? X0 - W0 * Dp.GIAN + 0.5 : X0 + W0 - 0.5, y: goc.frame.minY, width: W0 * Dp.GIAN, height: goc.frame.height); l.transform = CATransform3DMakeScale(-1, 1, 1)
+            }
+        }
         sau.frame = khung(0, 380, 390, 360)
         truoc.frame = CGRect(x: 0, y: 0, width: W, height: min(H, P(0, 712).y))
         loe.frame = khung(5, 40, 380, 280)

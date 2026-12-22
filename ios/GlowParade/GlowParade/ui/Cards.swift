@@ -166,7 +166,7 @@ enum Cards {
      - choiLai: thẻ đã traGoi và đóng thẻ; bộ điều khiển chơi lại màn (playLevel(current)).
      - Nút nhà góc trái: đóng thẻ rồi app.openGarden(thap: nil).
      */
-    static func hetDom(app: AppHost, mau: [Int], thieu: Int, tang: Bool, choiLai: @escaping () -> Void, muaDom: @escaping () -> Void) -> UIView {
+    static func hetDom(app: AppHost, mau: [Int], thieu: Int, tang: Bool, tangDom: Bool = false, choiLai: @escaping () -> Void, muaDom: @escaping () -> Void) -> UIView {
         let p = app.progress, i = app.current
         let du = p.suong >= Progress.GIA_DOM
         var parts = [UIView]()
@@ -178,6 +178,17 @@ enum Cards {
             let iv = UIImageView(image: CaiDat.anhSat(app.kit, "xhint_t")); iv.contentMode = .scaleAspectFit; CaiDat.co(iv, dp(22), dp(22))
             let l = Ui.text(15, bold: true, color: Ui.CARD_GOLD, center: true, Chu.T("tangy"))
             let h = UIStackView(arrangedSubviews: [iv, l]); h.axis = .horizontal; h.alignment = .center; h.spacing = dp(6)
+            parts.append(Ui.center(h))
+        }
+        if tangDom {
+            // thua màn này nhiều lần: các lượt chơi sau có thêm 2 đốm (tangD của web), kèm hai chấm đốm sáng
+            let cham = (0..<TrinhDo.TANG).map { _ -> UIView in
+                let v = UIView(); v.backgroundColor = UIColor(hex: "#FFE89A"); v.layer.cornerRadius = dp(5)
+                v.layer.shadowColor = UIColor(hex: "#FFAA28").cgColor; v.layer.shadowOpacity = 0.9; v.layer.shadowRadius = dp(4); v.layer.shadowOffset = .zero
+                CaiDat.co(v, dp(10), dp(10)); return v
+            }
+            let l = Ui.text(15, bold: true, color: Ui.CARD_GOLD, center: true, Chu.T("tangdom", ["n": TrinhDo.TANG]))
+            let h = UIStackView(arrangedSubviews: cham + [l]); h.axis = .horizontal; h.alignment = .center; h.spacing = dp(6)
             parts.append(Ui.center(h))
         }
         if thieu > 0 {

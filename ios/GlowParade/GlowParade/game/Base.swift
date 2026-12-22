@@ -99,10 +99,23 @@ extension UIColor {
 /** Tỉ lệ thiết kế: khung Figma 390×844 điểm luôn vừa màn hình (như attachBaseContext của MainActivity bản Android). */
 enum Dp {
     static var k: CGFloat = 1
-    static func update(_ size: CGSize) { k = max(0.75, min(size.width / 390, size.height / 844)) }
+    /** Hệ số cho các số đo cố định theo điểm (phím, thanh sao, chấm…): iPhone giữ nguyên 1, iPad phóng theo màn. */
+    private(set) static var may: CGFloat = 1
+    /** Cỡ cửa sổ của app (iPhone: cả màn hình; iPad có thể nhỏ hơn màn hình). */
+    private(set) static var man = UIScreen.main.bounds.size
+    static func update(_ size: CGSize) {
+        man = size
+        k = max(0.75, min(size.width / 390, size.height / 844))
+        may = k > 1.2 ? k : 1
+    }
+    /** Bề ngang cảnh vẽ sẵn theo khung điện thoại: iPad giữ đúng dáng (tối đa 0,58 chiều cao), phần dư hai bên nối bằng ảnh lật gương. */
+    static let GIAN: CGFloat = 1.6   // ảnh lật gương giãn ngang để không lộ trăng, nhà chim thứ hai ở mép
+    static func rongCanh(_ s: CGSize) -> CGFloat { may > 1 ? min(s.width, ceil(s.height * 0.58)) : s.width }
 }
 /** Đổi số đo thiết kế (dp) ra điểm iOS. */
 @inline(__always) func dp(_ v: CGFloat) -> CGFloat { v * Dp.k }
+/** Số đo cố định theo điểm trên iPhone, phóng theo màn trên iPad. */
+@inline(__always) func px(_ v: CGFloat) -> CGFloat { v * Dp.may }
 
 extension Comparable {
     func clamped(_ a: Self, _ b: Self) -> Self { min(max(self, a), b) }
