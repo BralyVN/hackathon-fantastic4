@@ -1,5 +1,6 @@
 // Luật chơi thuần (không vẽ), chuyển từ game/Engine.kt của app Android (vốn chuyển từ engine.js bản web base 6).
-// Giữ đúng từng bước để màn chơi, số chạm ít nhất (par) và gợi ý giống hệt bản Android.
+// Giữ đúng từng bước để màn chơi, số chạm ít nhất (par) và gợi ý giống bản Android, trừ một luật iOS sửa ngày 22/12:
+// một đàn về nhà, trộn hay tách màu không còn tắt đèn mà đàn khác cùng màu đang bay tới (xem tatDen). Màn 29, 30, 39, 49, 50 vì thế ít hơn 1 chạm.
 //
 // Ô trong bản đồ:
 //   # tường · . lối đi · E cửa nhà · X mạng nhện · r g b y o p đèn · R G B Y O P đàn
@@ -23,6 +24,10 @@ final class Lamp {
     var han = 0          // đèn hẹn giờ: tắt hẳn sau bấy nhiêu lần chạm (0 = không)
     var nen = false      // đèn nến: chỉ bật được một lần
     var hx = 0, hy = 0, w = -1   // hướng hàng rào treo đèn và ô hàng rào
+    // chỗ đứng trên hình (BoTri.dat, không thuộc luật chơi): chân đèn, bên treo cây nến
+    var chanX: Double = 0, chanY: Double = 0, ben: Double = 1
+    /** Bên treo đèn trên hình (BoTri.dat): -1 trái, 1 phải, 0 phía trên ô. Có thể khác hx, vì chỗ vẽ còn phải tránh vật khác. */
+    var phia = 0
     init(_ c: Int, _ i: Int) { self.c = c; self.i = i }
 }
 
@@ -230,6 +235,12 @@ enum Engine {
     /** Cổng mở khi có đàn đứng trên nút. */
     static func moCong(_ L: Level, _ S: GameState) -> Bool { S.s.contains { $0.st == St.MAZE && $0.c >= 0 && L.nut[$0.c] } }
 
+    /** Tắt đèn màu q khi đàn tru đã xong việc ở màu đó. Còn đàn khác cùng màu đang bay (hay đang chờ đường) thì đèn vẫn sáng cho nó bay nốt, như đèn hẹn giờ. */
+    private static func tatDen(_ L: Level, _ S: GameState, _ q: Int, tru: Int) {
+        for (k, o) in S.s.enumerated() where k != tru && o.st == St.MAZE && o.q == q && (o.n >= 0 || o.wait > 0) { return }
+        S.on &= ~L.mask[q]
+    }
+
     /** Sự kiện trong một nhịp: "stuck", "exit", "home", "hold", "mix" (m = đàn nhập vào), "tach" (m = đàn mới sinh). */
     typealias Events = (_ e: String, _ k: Int, _ m: Int) -> Void
 
@@ -244,7 +255,7 @@ enum Engine {
                 w.t += 1
                 if w.t >= K {
                     w.st = St.HOME; w.c = -1; w.t = 0
-                    S.on &= ~L.mask[w.q]
+                    tatDen(L, S, w.q, tru: k)
                     ev?("home", k, -1)
                 }
             } else if w.st == St.MAZE && w.n >= 0 {
@@ -258,7 +269,7 @@ enum Engine {
                     else if don(L, S, w.c, w.q) {
                         if let m = S.s.firstIndex(where: { $0.st == St.HOLD && $0.c == w.c }) {
                             let o = S.s[m]
-                            S.on &= ~(L.mask[o.q] | L.mask[w.q])
+                            tatDen(L, S, o.q, tru: m); tatDen(L, S, w.q, tru: k)
                             o.q = MIX[f]![2]; o.st = St.MAZE
                             w.st = St.MERGED; w.c = -1; w.into = m
                             ev?("mix", m, k)
@@ -267,7 +278,7 @@ enum Engine {
                         if let m = S.s.indices.first(where: { S.s[$0].st == St.UNBORN && L.swarms[$0].i == w.c }) {
                             let o = S.s[m]
                             let ab = tachRa(f)!
-                            S.on &= ~(L.mask[w.q] | L.mask[ab[0]] | L.mask[ab[1]])
+                            for q in [w.q, ab[0], ab[1]] { tatDen(L, S, q, tru: k) }
                             w.q = ab[0]; o.q = ab[1]; o.st = St.MAZE; o.c = w.c; o.n = -1; o.t = 0
                             ev?("tach", k, m)
                         }

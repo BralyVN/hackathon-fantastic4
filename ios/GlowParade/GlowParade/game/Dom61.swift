@@ -1,13 +1,12 @@
 import UIKit
 
 /**
- * base 6.1 F23 (Dom61.kt của bản Android): đom đóm cánh mở vẽ bằng mã (hàm firefly61 và bộ GP2 của bản web).
- * Toạ độ theo đơn vị của bản web: thân cao khoảng 90 đơn vị, tâm ngực ở (0, 0).
+ * Đom đóm vẽ bằng mã theo gói Design 22/12 (nightBug, firefly61 và bộ GP2 của bản web): thân giáp xanh đêm viền vàng, mắt vàng, bụng sáng theo màu.
+ * Toạ độ theo đơn vị của bản web: thân cao khoảng 85 đơn vị, tâm ngực ở (0, 0).
  */
 enum Dom61 {
     static let COLORS: [CGColor] = ["#ff4b4f", "#66ed91", "#42b8ff", "#ffdc45", "#ff902c", "#c87aff"].map { c($0) }
     private static let DARK: [CGColor] = ["#b51037", "#136643", "#0f41c5", "#ef8300", "#da4010", "#8533c3"].map { c($0) }
-    private static let INK = c("#392044")
     private static let space = CGColorSpaceCreateDeviceRGB()
 
     /** "#rrggbb" hoặc "#rrggbbaa" (kiểu CSS, alpha ở cuối). */
@@ -71,6 +70,17 @@ enum Dom61 {
         g.draw(quang(col), in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
         g.restoreGState()
     }
+    /** Quầng mềm phủ thường (không cộng sáng): giữ đúng màu đàn trên mọi nền. */
+    private static var mcache = [Int: UIImage]()
+    static func quangMem(_ i: Int) -> UIImage {
+        if let m = mcache[i] { return m }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; f.preferredRange = .standard
+        let col = COLORS[i], o = CGPoint(x: 64, y: 64)
+        let m = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128), format: f).image { r in
+            r.cgContext.drawRadialGradient(grad([0xe6, 0xa0, 0x45, 0].map { alpha(col, $0 / 255) }), startCenter: o, startRadius: 0, endCenter: o, endRadius: 64, options: [])
+        }
+        mcache[i] = m; return m
+    }
     /** Quầng tròn màu col vẽ sẵn (hình đối xứng nên không cần lật trục): dán ảnh nhẹ hơn tô dải màu tròn mỗi khung hình. */
     private static var qcache = [UInt32: CGImage]()
     private static func quang(_ col: CGColor) -> CGImage {
@@ -92,62 +102,127 @@ enum Dom61 {
         g.restoreGState()
     }
 
-    struct Opt { var celebrate = false, look: CGFloat = 0, focus = false, low = false, calm = false, noShine = false }
+    /** pulse: độ sáng bụng (nil = tự nhịp); sangNen: cánh sáng hơn, dùng trên nền tối của các vườn sau; noShine: ảnh dựng sẵn, không quầng. */
+    struct Opt { var celebrate = false, look: CGFloat = 0, focus = false, low = false, calm = false, noShine = false, sangNen = false, pulse: CGFloat? = nil, boCanh = false }
 
-    private static func q(_ x: CGFloat, _ y: CGFloat, _ dx: CGFloat, _ dy: CGFloat, _ ex: CGFloat, _ ey: CGFloat) -> CGPath {
-        let p = CGMutablePath(); p.move(to: CGPoint(x: x, y: y)); p.addQuadCurve(to: CGPoint(x: x + ex, y: y + ey), control: CGPoint(x: x + dx, y: y + dy)); return p
+    /** Nhịp sáng của bụng: 0,80 tới 1, mỗi con một pha. */
+    static func nhip(_ t: CGFloat, _ phase: CGFloat, _ calm: Bool) -> CGFloat {
+        if calm { return 0.90 }
+        let w = 0.5 + 0.5 * sin(t * 3.85 + phase), u = max(0, min(1, (w - 0.19) / 0.79))
+        return 0.80 + 0.20 * u * u * (3 - 2 * u)
+    }
+    private static let BUNG: [CGColor] = ["#ff7162", "#8bff99", "#67d9ff", "#ffe968", "#ffaf46", "#e09aff"].map { c($0) }
+    private static func bungY(_ y: CGFloat) -> CGFloat { -8 + (y + 8) * 0.88 }
+
+    private static func canhSau(_ g: CGContext, _ sang: Bool) {
+        draw(g, "M0 0C12 -4 39 -7 42 6C45 20 27 23 15 15Q4 9 0 0Z", lin(4, 0, 37, 12, c(sang ? "#92dcf8ea" : "#65aacdbc"), c(sang ? "#effffffa" : "#dbfaf9da")), c("#abdfebce"), 1.4)
+        draw(g, "M7 2Q20 9 36 8", nil, c("#f7ffffb8"), 0.95)
+    }
+    private static func canhTruoc(_ g: CGContext, _ sang: Bool) {
+        draw(g, "M0 0C10 -19 29 -32 43 -26C60 -17 49 2 28 3Q11 5 0 0Z", lin(3, 1, 43, -22, c(sang ? "#82def8ad" : "#68c4e070"), c(sang ? "#cefffbea" : "#b2eee8ad"), c(sang ? "#fffff6ff" : "#fffbdfec")), c("#d2f8e7ca"), 1.65)
+        draw(g, "M3 0Q23 -17 43 -20M15 -8Q33 -8 45 -16", nil, c("#ffffffac"), 1.1)
+    }
+
+    /** Một con đom đóm ghép từ ảnh vẽ sẵn (thân, cánh sau, cánh trước), toạ độ của firefly: hình như firefly nhưng nhẹ hơn nhiều,
+     *  dùng cho màn tải, cảnh thắng và phần giới thiệu. face 4 là ăn mừng (nháy mắt, mắt sao); net: số điểm ảnh cho một đơn vị ở cỡ lớn nhất. */
+    static let O_THAN = CGRect(x: -34, y: -54, width: 68, height: 98), O_SAU = CGRect(x: -2, y: -9, width: 48, height: 36), O_TRUOC = CGRect(x: -3, y: -34, width: 62, height: 42)
+    private static var bcache = [String: UIImage]()
+    static func phan(_ k: String, _ c: Int, _ face: Int, _ net: CGFloat) -> UIImage {
+        let key = "\(k)\(k == "than" ? c * 10 + face : 0)@\(Int((net * 10).rounded(.up)))"
+        if let i = bcache[key] { return i }
+        let r = k == "than" ? O_THAN : k == "sau" ? O_SAU : O_TRUOC
+        let f = UIGraphicsImageRendererFormat(); f.scale = max(0.5, net); f.opaque = false; f.preferredRange = .standard
+        let i = UIGraphicsImageRenderer(size: r.size, format: f).image { q in
+            let g = q.cgContext; g.translateBy(x: -r.minX, y: -r.minY); g.setLineJoin(.round); g.setLineCap(.round)
+            if k == "than" { firefly(g, c, 0, 0, face == 4 ? 0 : face, 0.6, Opt(celebrate: face == 4, noShine: true, pulse: 0.93, boCanh: true)) } else if k == "sau" { canhSau(g, false) } else { canhTruoc(g, false) }
+        }
+        bcache[key] = i; return i
+    }
+    /** Ảnh cả con có quầng sáng, ô vuông 150 đơn vị, cạnh dai điểm (hình ở đầu bảng Cài đặt). */
+    static func anhCaCon(_ c: Int, _ face: Int, dai: CGFloat) -> UIImage {
+        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: CGSize(width: dai, height: dai), format: f).image { q in
+            let g = q.cgContext; g.scaleBy(x: dai / 150, y: dai / 150); g.translateBy(x: 75, y: 66)
+            firefly(g, c, 0, 0, face == 4 ? 0 : face, 0.7, Opt(celebrate: face == 4, calm: true))
+        }
+    }
+    static func gocSau(_ fl: CGFloat) -> CGAffineTransform { CGAffineTransform(translationX: 10, y: -4).rotated(by: 0.24 + fl * 0.32) }
+    static func gocTruoc(_ fl: CGFloat) -> CGAffineTransform { CGAffineTransform(translationX: 9, y: -7).rotated(by: 0.26 - fl * 0.67).scaledBy(x: 0.87 + 0.12 * fl, y: 0.75 + 0.18 * fl) }
+    static func veSan(_ g: CGContext, _ c: Int, _ t: CGFloat, _ pha: CGFloat, _ face: Int, _ fl: CGFloat, net: CGFloat, calm: Bool) {
+        let glow = nhip(t, pha, calm), y = bungY(30), r = (36 + 25 * glow) * 0.88
+        quangMem(c).veO(g, CGRect(x: -r, y: y - r, width: 2 * r, height: 2 * r), .normal, 0.34 + 0.60 * glow)
+        for d: CGFloat in [-1, 1] {
+            g.saveGState(); g.scaleBy(x: d, y: 1)
+            g.saveGState(); g.concatenate(gocSau(fl)); phan("sau", c, 0, net).veO(g, O_SAU); g.restoreGState()
+            g.concatenate(gocTruoc(fl)); phan("truoc", c, 0, net).veO(g, O_TRUOC)
+            g.restoreGState()
+        }
+        phan("than", c, face, net).veO(g, O_THAN)
     }
 
     /** Một con đom đóm màu cIdx. face: 0 thường, 1 cười tít, 2 buồn, 3 chớp mắt; fl: độ mở cánh 0..1. */
     static func firefly(_ g: CGContext, _ cIdx: Int, _ t: CGFloat, _ phase: CGFloat, _ face: Int, _ fl: CGFloat, _ o: Opt = Opt()) {
-        let co = COLORS[cIdx], dark = DARK[cIdx], cel = o.celebrate
-        let gl: CGFloat = o.calm ? 0.5 : 0.5 + 0.5 * sin(2.86 * t + phase)
+        let co = COLORS[cIdx], dark = DARK[cIdx], lum = BUNG[cIdx], sang = o.sangNen, joy = o.celebrate
+        let glow = o.pulse ?? nhip(t, phase, o.calm)
         g.saveGState(); g.setLineJoin(.round); g.setLineCap(.round)
-        if !o.noShine { shine(g, 0, 34, 43 + gl * 8, co, 0.65) }
-        for d: CGFloat in [-1, 1] {
-            // cánh sau
-            g.saveGState(); g.scaleBy(x: d, y: 1); g.translateBy(x: 12, y: 3); g.rotate(by: 0.24 + fl * 0.32)
-            draw(g, "M0 1C13 -12 37 -16 36 -3C33 10 13 9 0 1Z", lin(2, 0, 29, -2, c("#65aacdbc"), c("#dbfaf9da")), c("#abdfebce"), 1.4)
-            g.restoreGState()
-            // cánh trước
-            g.saveGState(); g.scaleBy(x: d, y: 1); g.translateBy(x: 9, y: 2); g.rotate(by: 0.26 - fl * 0.67); g.scaleBy(x: 0.87 + 0.12 * fl, y: 0.75 + 0.18 * fl)
-            draw(g, "M0 1C13 -23 40 -36 47 -23C54 -6 27 6 0 1Z", lin(3, 1, 43, -22, c("#68c4e070"), c("#b2eee8ad"), c("#fffbdfec")), c("#d2f8e7ca"), 1.65)
-            draw(g, "M5 0Q24 -9 41 -21M19 -7Q31 -7 43 -12", nil, c("#8dbad1b8"), 1.3)
-            g.restoreGState()
+        if !o.noShine {
+            let y = bungY(30), r = (36 + 25 * glow) * 0.88
+            quangMem(cIdx).veO(g, CGRect(x: -r, y: y - r, width: 2 * r, height: 2 * r), .normal, 0.34 + 0.60 * glow)
         }
-        // thân, bụng sáng ở đầu đuôi
-        oval(g, 0, 19, 17.5, 27, lin(-15, 4, 14, 10, c("#36204c"), c("#685380"), c("#171333")), INK, 1.45)
-        draw(g, "M-16 18Q0 24 16 18C20 34 8 47 0 47C-9 47 -20 33 -16 18Z", rad(0, 42, 30, c("#fff7b8"), co, co, dark), dark, 1.4)
-        shine(g, 0, 39, 21 + gl * 6, co, 0.43 + gl * 0.34)
+        // hai đôi cánh gập riêng: đôi sau xoè khi đôi trước nâng
         for d: CGFloat in [-1, 1] {
             g.saveGState(); g.scaleBy(x: d, y: 1)
-            draw(g, "M6 1C21 -3 25 15 19 22Q8 19 6 1", rad(16, 7, 16, c("#9583c2"), c("#53426f"), c("#302349")), INK, 1.4)
+            if !o.boCanh {
+                g.saveGState(); g.translateBy(x: 10, y: -4); g.rotate(by: 0.24 + fl * 0.32); canhSau(g, sang); g.restoreGState()
+                g.saveGState(); g.translateBy(x: 9, y: -7); g.rotate(by: 0.26 - fl * 0.67); g.scaleBy(x: 0.87 + 0.12 * fl, y: 0.75 + 0.18 * fl); canhTruoc(g, sang); g.restoreGState()
+            }
+            // râu có đầu phát sáng
             g.rotate(by: o.calm ? 0 : 0.067 * sin(5 * t + phase + d))
-            draw(g, "M10 -26 Q12 -44 22 -42", nil, INK, 3.6)
-            oval(g, 22, -42, 4, 4, .mau(c("#ffe497")), INK, 1.8)
+            draw(g, "M4 -24C6 -37 12 -50 22 -43", nil, c("#432743"), 2.15)
+            draw(g, "M4 -24C6 -37 12 -50 22 -43", nil, c("#e8b56a"), 1.12)
+            shine(g, 22, -43, 7, c("#ffbe45"), 0.62)
+            oval(g, 22, -43, 3.4, 3.4, rad(22, -43, 3.6, c("#fffef1"), c("#ffe897"), c("#ee9927")), c("#fff0ab"), 0.65)
             g.restoreGState()
         }
-        // đầu, mặt
-        oval(g, 0, -12, 24.5, 21, rad(-7, -29, 36, c("#9285bb"), c("#433969"), c("#21183f")), INK, 1.25)
-        oval(g, 0, -10, 20, 15.3, rad(-4, -15, 23, c("#fffae4"), c("#ffe2b0"), c("#eba178")), INK, 1.2)
+        // bụng và vỏ
+        g.saveGState(); g.translateBy(x: 0, y: -8); g.scaleBy(x: 0.85, y: 0.88); g.translateBy(x: 0, y: 8)
+        draw(g, "M0 -7C25 -7 41 30 20 34H-20C-41 30 -25 -7 0 -7Z", .mau(c("#09162b")))
+        oval(g, 0, 23, 23.3, 23.6, rad(0, 30, 29, co, co, dark, dark), dark, 1.35)
+        oval(g, 0, 23, 23.3, 23.6, rad(0, 30, 29, lum, lum, co, dark), a: glow)
+        if glow < 0.99 { oval(g, 0, 23, 23.3, 23.6, .mau(c("#0b1131")), a: 0.28 * (1 - glow)) }
+        oval(g, 0, 23, 23.3, 23.6, lin(0, 0, 0, 26, c("#060e29d9"), c("#07142c55"), c("#07142c00")))
         for d: CGFloat in [-1, 1] {
-            let x = d * 8.5 + o.look * 1.95
-            oval(g, d * 13.5, -6, 3.8, 2.1, c("#ff8177ac"))
-            if cel && cIdx == 0 {
-                if d == 1 { draw(g, "M4 -10L12 -14M4 -10L12 -8", nil, INK, 2.7) }
-                else { oval(g, x, -11, 3.65, 4.8, INK); oval(g, x - 1.2, -13, 1.45, 1.55, c("#fffaf1")) }
-            } else if cel && cIdx == 3 { oval(g, x, -11.5, 4.4, 5.45, INK); glint(g, x, -11.7, 3.4, c("#fff5bc")) }
-            else if cel && cIdx == 2 { draw(g, q(x - 3.6, -10, 3.7, -7.9, 7.2, 0), nil, INK, 3) }
-            else if face == 1 || face == 3 { draw(g, q(x - 3.4, -10, 3.4, face == 1 ? -6 : 2, 6.8, 0), nil, INK, 2.9) }
-            else { oval(g, x, -11.4, o.focus ? 3.5 : 3.15, o.focus ? 5 : 4.4, INK); oval(g, x - 1, -13, 1.24, 1.4, c("#ffffff")) }
+            g.saveGState(); g.scaleBy(x: d, y: 1)
+            draw(g, "M0 -9C-1 5 12 8 23 15C31 20 30 29 21 34C37 31 31 0 11 -9Z", lin(19, -6, 8, 11, c("#465581"), c("#1c2b55"), c("#101c3e"), c("#26365d")), c("#11162d"), 1)
+            draw(g, "M14 -7Q27 2 29 16", nil, c("#f6d47c"), 0.68)
+            vien(g, "M0 -8C0 5 12 8 23 15C31 20 30 29 21 34", 1.23, 0, -6, 23, 33, [c("#be7b33"), c("#fff0ad"), c("#f9c869"), c("#9e662d")])
+            for (x, y, r) in [(12.6, 1.7, 1.1), (19.1, 5.6, 1.12), (24.8, 11, 0.72)] as [(CGFloat, CGFloat, CGFloat)] { oval(g, x, y, r, r, c("#ffd574")) }
+            g.restoreGState()
         }
-        if cel && cIdx == 0 { draw(g, "M-5 -5Q0 1 5 -6", nil, INK, 2.65) }
-        else if cel && cIdx == 2 { draw(g, "M-6 -7Q0 -5 6 -7Q5 2 0 2Q-5 2 -6 -7Z", .mau(c("#792845")), INK, 1.5); draw(g, "M-3.5 -1Q0 -4.4 3.5 -1Q0 2 -3.5 -1", .mau(c("#ff8b89"))) }
-        else if cel && cIdx == 3 { oval(g, 0, -4, 2.95, 3.7, .mau(c("#a13f43")), INK, 1.35); oval(g, 0, -2.9, 1.75, 1.23, c("#ffa999")) }
-        else if o.low && face == 0 { draw(g, "M-3 -3Q0 -7 3 -3", nil, INK, 2) }
-        else if face == 2 { oval(g, 0, -5, 2.4, 2.8, INK) }
-        else if face == 1 { draw(g, "M-4 -7Q0 -5 4 -7Q3 1 0 0Q-3 1 -4 -7Z", .mau(c("#983347")), INK, 1.2) }
-        else { draw(g, "M-3.4 -6Q0 -1 3.4 -6", nil, INK, 2.25) }
+        oval(g, 0, 4, 1.06, 1.06, c("#ffdb84"))
+        g.restoreGState()
+        // mũ đầu
+        draw(g, "M-15.6 -16C-15.6 -23 -8 -28 0 -28S15.6 -23 15.6 -16C15.6 -8 8 -7 0 -7S-15.6 -8 -15.6 -16Z", rad(-5, -31, 25, c("#536293"), c("#233157"), c("#111831"), c("#080e22")), c("#242c4d"), 0.85)
+        draw(g, "M-14 -21Q-4 -33 10 -25", nil, c("#929cd67a"), 0.8)
+        // mắt vàng: vẫn có chớp, liếc, buồn, vui
+        g.translateBy(x: o.look * 1.8, y: 0)
+        let gold = c("#ffd97e")
+        for d: CGFloat in [-1, 1] {
+            g.saveGState(); g.scaleBy(x: d, y: 1)
+            if joy && cIdx == 3 { glint(g, 7, -16, 3.2, c("#ffe4a0")) }
+            else if joy && cIdx == 0 && d == 1 { draw(g, "M10 -18L4 -16L10 -14", nil, gold, 1.8) }
+            else if face == 3 { draw(g, "M4 -16Q7 -14.5 10 -16", nil, gold, 1.6) }
+            else if face == 2 || o.low && face == 0 { draw(g, "M3.8 -17.5Q6 -14 10 -15", nil, gold, 1.8) }
+            else if face == 1 || joy { draw(g, "M3.5 -14Q6.5 -20.6 10.5 -15", nil, gold, 1.9) }
+            else { draw(g, "M3.2 -14C4 -17.7 6.8 -17.7 9.1 -17.1Q10.6 -16.7 11.8 -17.4C10 -15 6 -17.5 3.2 -14Z", lin(0, -19, 0, -13, c("#ffbd49"), c("#fff3bc"), c("#ffae33")), c("#ffe09a"), o.focus ? 1.15 : 0.55) }
+            g.restoreGState()
+        }
+        g.restoreGState()
+    }
+    /** Nét viền tô bằng dải màu. */
+    private static func vien(_ g: CGContext, _ d: String, _ w: CGFloat, _ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat, _ cs: [CGColor]) {
+        g.saveGState(); g.addPath(CaiDat.duong(d)); g.setLineWidth(w); g.replacePathWithStrokedPath(); g.clip()
+        g.drawLinearGradient(grad(cs), start: CGPoint(x: x, y: y), end: CGPoint(x: u, y: v), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         g.restoreGState()
     }
 

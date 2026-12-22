@@ -10,6 +10,7 @@ final class Phim: UIControl {
     let ic: String
     private let on: () -> Void
     let badge = Huy()
+    private let vienMoi = CALayer()
     private var bat: Bool?
     /** Cỡ biểu tượng so với mặt phím: phím dưới .69, Gợi ý .71, loa .76 (ảnh kit có lề nên nhân thêm 1,11). */
     var tiLe: CGFloat = 0.69
@@ -20,6 +21,7 @@ final class Phim: UIControl {
         if ic == "xhint" { tiLe = 0.71 } else if ic.hasPrefix("xamo") { tiLe = 0.76 }
         nen.isUserInteractionEnabled = false; addSubview(nen)
         ico.contentMode = .scaleAspectFit; ico.isUserInteractionEnabled = false; addSubview(ico)
+        vienMoi.borderColor = UIColor(hex: "#FFF4A8").cgColor; vienMoi.isHidden = true; layer.addSublayer(vienMoi)
         badge.isHidden = true; addSubview(badge)
         addTarget(self, action: #selector(bam), for: .touchUpInside)
         accessibilityLabel = desc; isAccessibilityElement = true; accessibilityTraits = .button
@@ -45,6 +47,8 @@ final class Phim: UIControl {
         let w = m.width * 1.11 * tiLe / 0.69, h = w * 122 / 118
         let ti = ico.transform; ico.transform = .identity
         ico.frame = CGRect(x: m.midX - w / 2, y: m.midY - h / 2 + lun, width: w, height: h); ico.transform = ti
+        // viền mời bấm (.prompt100 của bản 22/12): nét 2 #fff4a8 cách mặt phím 3
+        vienMoi.frame = m.insetBy(dx: -px(5), dy: -px(5)); vienMoi.cornerRadius = m.width * 0.29 + px(4); vienMoi.borderWidth = px(2)
         // huy hiệu số: --badge = clamp(19, mặt × .52, 22); trên -.43 × badge, phải -.47 × badge (có giọt sương thì -17 / -12)
         let s = badge.sizeThatFits(.zero)
         let bx = badge.coGiotSuong ? m.maxX + px(17) - s.width : m.maxX + s.height * 0.47 - s.width
@@ -67,6 +71,7 @@ final class Phim: UIControl {
         didSet {
             if pulse == oldValue { return }
             layer.removeAnimation(forKey: "nhay"); layer.removeAnimation(forKey: "quang")
+            vienMoi.isHidden = !pulse; setNeedsLayout()
             if pulse {
                 let a = CABasicAnimation(keyPath: "transform.scale"); a.fromValue = 1; a.toValue = 1.05; a.duration = 0.45; a.autoreverses = true; a.repeatCount = .infinity
                 layer.add(a, forKey: "nhay")
@@ -239,6 +244,10 @@ final class Luot: UIView {
     var day = false
     /** Đổi màn (hoặc đổi số ô) thì sao mọc lại từ đầu. */
     var khoa = ""
+    /** Số ô khi các đốm vừa mua / vừa được tặng đã hiện đủ: cỡ ô tính theo số này ngay từ đầu, để lúc đốm mới nảy ra thanh chỉ dài thêm chứ sao không co lại. */
+    var cuoi = 0
+    /** moiN đốm cuối hàng vừa được cộng lúc moiLuc: thanh nới ra trong 0,25 s, các đốm lần lượt nảy sáng 3 nhịp, cách nhau 0,18 s (Luot.moi của bản Android). */
+    private var moiN = 0, moiLuc: CFTimeInterval = 0
     /** Tâm từng ô (toạ độ của thanh), để chấm lượt bay ra từ đúng ô. */
     private(set) var tamO: [CGPoint] = []
     private var khoaCu = "", sangTu: [CFTimeInterval] = [], tatTu: [CFTimeInterval] = []
@@ -289,17 +298,24 @@ final class Luot: UIView {
         guard n > 0, let g = UIGraphicsGetCurrentContext() else { return }
         let now = CACurrentMediaTime(), t = CGFloat(now - t0)
         let calm = UIAccessibility.isReduceMotionEnabled
-        if khoa != khoaCu || sangTu.count != n { khoaCu = khoa; sangTu = Array(repeating: now, count: n); tatTu = Array(repeating: -9, count: n) }
-        let compact = n > 10, dense = n > 6
+        if khoa != khoaCu || sangTu.count > n || sangTu.isEmpty {
+            khoaCu = khoa; moiN = 0; sangTu = Array(repeating: now, count: n); tatTu = Array(repeating: -9, count: n)
+        } else if sangTu.count < n {
+            moiN = n - sangTu.count; moiLuc = now
+            sangTu += Array(repeating: now, count: moiN); tatTu += Array(repeating: -9, count: moiN)
+        }
+        let moi = CGFloat(now - moiLuc), dangMoi = moiN > 0 && moi < 0.18 * CGFloat(moiN) + 1.45
+        let nong: CGFloat = dangMoi && !calm ? 1 - pow(1 - min(1, moi / 0.25), 3) : 1   // phần bề ngang của các đốm mới
+        let nc = max(n, cuoi), compact = nc > 10, dense = nc > 6
         // bản 21/12: mọi số đo theo em, cỡ chữ = max(12, mặt phím / 3) (dense 12.8, compact 13.5) → thanh mảnh hơn, theo cỡ phím
         let F = max(px(compact ? 13.5 : dense ? 12.8 : 12), Phim.matCo / 3)
         let S = F * (compact ? 1.4375 : dense ? 1.6875 : 1.8125)
-        let D = compact ? min(F * 0.6875, F * 10.125 / CGFloat(max(1, n - 3))) : F * (dense ? 0.6875 : 0.8125)
+        let D = compact ? min(F * 0.6875, F * 10.125 / CGFloat(max(1, nc - 3))) : F * (dense ? 0.6875 : 0.8125)
         let dm = compact ? 0 : F * (dense ? 0.1875 : 0.28125)
         let gap = F * (compact ? 0.25 : dense ? 0.3125 : 0.4375)
         let padH = F * (compact ? 0.5 : dense ? 0.6875 : 0.8125), padV = F * 0.25, bd: CGFloat = px(1.5)
         let rB = F * 0.625   // bo góc thanh của da hổ phách
-        var inner = gap * CGFloat(n - 1); for i in 0..<n { inner += i < 3 ? S : D + 2 * dm }
+        var inner = -gap; for i in 0..<n { inner += ((i < 3 ? S : D + 2 * dm) + gap) * (i < n - moiN ? 1 : nong) }
         let W = inner + 2 * (padH + bd), H = S + 2 * (padV + bd)
         let k = min(1, (bounds.width - dp(14)) / W)
         g.saveGState()
@@ -336,8 +352,8 @@ final class Luot: UIView {
             g.restoreGState()
         }
         for i in 0..<n {
-            let laSao = i < 3, w = laSao ? S : D + 2 * dm, cx = x + w / 2
-            x += w + gap
+            let laSao = i < 3, w = laSao ? S : D + 2 * dm, no = i < n - moiN ? 1 : nong, cx = x + w * no / 2
+            x += (w + gap) * no
             tam.append(CGPoint(x: bounds.midX + (cx - bounds.midX) * k, y: bounds.midY + (cy - bounds.midY) * k))
             let tieu = sapTat && !thang && laSao && i == sao - 1
             let on = i < (laSao ? sao : c)
@@ -393,7 +409,12 @@ final class Luot: UIView {
                 if chon { gach(cx, cy + S / 2, F * 0.75, F * 0.125) }
             } else {
                 let lost = !on && i >= n - mat
-                let r = D / 2
+                var r = D / 2
+                if dangMoi && i >= n - moiN && !calm {
+                    let u = moi - 0.2 - 0.18 * CGFloat(i - (n - moiN))
+                    if u < 0 { continue }
+                    if u < 1.2 { r *= min(1, u / 0.12) * (1 + 0.45 * abs(sin(u * 7.85)) * (1 - u / 1.2)) }
+                }
                 if on {
                     let gq = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(255, 214, 110, 200).cgColor, UIColor(255, 170, 40, 0).cgColor] as CFArray, locations: [0, 1])!
                     g.drawRadialGradient(gq, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: r * 2.1, options: [])
@@ -498,16 +519,17 @@ final class Hud {
         bottom.hint = Phim("xhint", desc: Chu.T("goiy")) { [weak self] in self?.onHint() }
         bottom.reset = Phim("xreset", desc: Chu.T("lai")) { [weak self] in self?.onReset() }
         bottom.dung()
-        baoV.font = UIFont.systemFont(ofSize: dp(16), weight: .black); baoV.textColor = Ui.PAPER_TEXT; baoV.textAlignment = .center; baoV.numberOfLines = 0
-        baoV.backgroundColor = UIColor(20, 28, 72, 225); baoV.layer.cornerRadius = dp(20); baoV.layer.masksToBounds = true
-        baoV.layer.borderWidth = dp(1.5); baoV.layer.borderColor = UIColor(255, 215, 122, 150).cgColor
+        baoV.font = UIFont.systemFont(ofSize: (Dp.man.width * 0.036).clamped(px(12), px(15)), weight: .black); baoV.textColor = Ui.PAPER_TEXT; baoV.textAlignment = .center; baoV.numberOfLines = 0
+        baoV.backgroundColor = Hud.NEN_BAO; baoV.layer.cornerRadius = px(16); baoV.layer.masksToBounds = true
         baoV.alpha = 0; baoV.isHidden = true; baoV.isUserInteractionEnabled = false
     }
 
     private var tatId = 0
     /** Thông báo ngắn nổi trên sân, tự tắt sau s giây. */
-    func bao(_ text: String, _ s: Double = 2.6) {
+    private static let NEN_BAO = UIColor(14, 21, 48, 240)
+    func bao(_ text: String, _ s: Double = 2.6, kho: Bool = false, mau: UIColor = Ui.PAPER_TEXT) {
         tatId += 1; let id = tatId
+        baoV.backgroundColor = kho ? UIColor(hex: "#FF9A62") : Hud.NEN_BAO; baoV.textColor = kho ? Ui.INK : mau
         baoV.text = text; baoV.isHidden = false
         baoV.superview?.bringSubviewToFront(baoV)
         baoV.superview?.setNeedsLayout(); baoV.superview?.layoutIfNeeded()
@@ -552,8 +574,7 @@ final class Hud {
 
     func say(_ text: String?, warn: Bool) {
         guard let t = text, !t.isEmpty else { return }
-        baoV.textColor = warn ? UIColor(hex: "#FFB9A8") : Ui.PAPER_TEXT
-        bao(t, 2.6)
+        bao(t, 2.6, mau: warn ? UIColor(hex: "#FFB9A8") : Ui.PAPER_TEXT)
     }
 
     func setSound(_ on: Bool) { top.snd.setIcon(on ? "xamon" : "xamoff"); top.snd.accessibilityLabel = Chu.T(on ? "a_tat" : "a_bat") }
@@ -575,7 +596,7 @@ final class Hud {
         top.back.isHidden = chuaVuon && g.li < 5
         top.help.isHidden = chuaVuon && g.li == 0   // F30: Màn 1 lần đầu ẩn ?
         top.back.accessibilityLabel = Chu.T(chuaVuon ? "a_mantruoc" : "a_vuon")
-        top.setChips(g.danMau())
+        top.setChips(g.danMau(), day: g.isTutorial)
         let day = g.isTutorial
         let n = g.han
         // bản 21/12: màn dạy cũng có thanh sao — 3 sao + một đốm cho mỗi lần chạm theo kịch bản (lessonSteps), hết dần từ phải sang trái
@@ -583,7 +604,7 @@ final class Hud {
         top.luot.day = day
         if day {
             let tong = 3 + Hud.buocDay(g.li), dung = max(0, min(tong - 3, g.taps))
-            top.luot.thang = g.winning; top.luot.n = tong; top.luot.sao = 3; top.luot.sapTat = false; top.luot.mat = 0
+            top.luot.thang = g.winning; top.luot.n = tong; top.luot.cuoi = tong; top.luot.sao = 3; top.luot.sapTat = false; top.luot.mat = 0
             top.luot.cho = !g.winning && !g.over
             top.luot.khoa = "\(g.loadId)|\(tong)"
             top.luot.c = g.winning ? 3 : tong - dung
@@ -591,8 +612,8 @@ final class Hud {
             top.luot.setNeedsDisplay()
         } else if n > 0 {
             let con = max(0, min(n, g.sparks))
-            top.luot.thang = g.winning; top.luot.n = 3 + g.domTong; top.luot.sao = g.saoHien(); top.luot.sapTat = g.saoSapTat; top.luot.cho = g.luotCho; top.luot.khoa = "\(g.loadId)|\(n)"
-            top.luot.c = 3 + g.domHien; top.luot.mat = g.lostTaps
+            top.luot.thang = g.winning; top.luot.n = 3 + g.domTong - g.domAn; top.luot.cuoi = 3 + g.domTong; top.luot.sao = g.saoHien(); top.luot.sapTat = g.saoSapTat; top.luot.cho = g.luotCho; top.luot.khoa = "\(g.loadId)|\(n)"
+            top.luot.c = 3 + g.domHien - g.domAn; top.luot.mat = g.lostTaps
             top.luot.accessibilityLabel = g.winning ? Chu.T("a_sao", ["n": top.luot.sao]) : Chu.T("a_con", ["a": con, "b": n])
             top.luot.setNeedsDisplay()
         }
@@ -605,10 +626,10 @@ final class Hud {
             lacGY = g.lacGY
             // không lắc khi Reduce Motion, màn dạy, nút đang tắt, hoặc hết gợi ý mà không đủ sương đổi
             let gc0 = g.goiCon, het = gc0 >= 0 && gc0 < 1 && progress.suong < Progress.GIA_GY
-            if g.lacGY > 0 && !day && g.canHint() && !het && !g.winning && !g.over && !UIAccessibility.isReduceMotionEnabled { b.hint.lac() }
+            if g.lacGY > 0 && !day && !g.dangChi && g.canHint() && !het && !g.winning && !g.over && !UIAccessibility.isReduceMotionEnabled { b.hint.lac() }
         }
         // §2.5: đang lắc mà thắng / hết ván / vào màn dạy thì dừng lắc ngay (dungLac của web)
-        if g.winning || g.over || day { b.hint.dungLac() }
+        if g.winning || g.over || day || g.dangChi { b.hint.dungLac() }
         b.undo.enable(g.canUndo()); b.hint.enable(g.canHint())
         // màn dạy (.study8.day .tools8 button:disabled{visibility:hidden}): không có Chơi lại, phím chưa dùng được thì ẩn hẳn;
         // tới bước Lùi lại thì có bàn tay chỉ và quầng sáng
@@ -655,7 +676,10 @@ final class TopBar: UIView {
     /** Quầng màu đàn sau ô đom đóm đã về nhà (slot8.home8:before của web). */
     private var chipGlow: [CAGradientLayer] = []
 
-    static var cao: CGFloat { dp(152) }
+    /** .gp.cap của web: lề trên 9 (màn thấp 6) + phím 48 + hàng đàn 43 (31) + thanh sao 48. */
+    static var cao: CGFloat { Dp.man.height <= 740 ? 133 : px(148) }
+    /** --extra-air: trời rộng thì hàng đàn hạ nửa khoảng này, thanh sao hạ cả khoảng. */
+    var gian: CGFloat = 0 { didSet { if gian != oldValue { setNeedsLayout() } } }
 
     func dung() {
         lvName.font = UIFont.systemFont(ofSize: dp(25), weight: .black); lvName.textColor = UIColor(255, 240, 203); lvName.textAlignment = .center
@@ -663,8 +687,8 @@ final class TopBar: UIView {
         for v in [back!, lvName, help!, snd!, chips, luot] as [UIView] { addSubview(v) }
     }
 
-    func setChips(_ ds: [(Int, Bool)]) {
-        let key = ds.enumerated().map { "\($0.offset).\($0.element.0)" }.joined(separator: ",")
+    func setChips(_ ds: [(Int, Bool)], day: Bool = false) {
+        let key = (day ? "d" : "") + ds.enumerated().map { "\($0.offset).\($0.element.0)" }.joined(separator: ",")
         if key != chipKey {
             chipKey = key
             chips.subviews.forEach { $0.removeFromSuperview() }
@@ -677,7 +701,7 @@ final class TopBar: UIView {
                 chips.layer.addSublayer(q); return q
             }
             chipViews = ds.map { (c, _) in
-                let a = UIImageView(image: Ui.kit.img("ff\(COL[c])m")), b = UIImageView(image: Ui.kit.img("ff\(COL[c])"))
+                let a = UIImageView(image: Ui.kit.img("ff\(COL[c])" + (day ? "m" : "n"))), b = UIImageView(image: Ui.kit.img("ff\(COL[c])"))
                 a.contentMode = .scaleAspectFit; b.contentMode = .scaleAspectFit; b.alpha = 0
                 b.layer.shadowColor = UIColor(hex: "#120726").cgColor; b.layer.shadowOffset = CGSize(width: 0, height: dp(1)); b.layer.shadowRadius = dp(1); b.layer.shadowOpacity = 1
                 chips.addSubview(a); chips.addSubview(b)
@@ -713,19 +737,21 @@ final class TopBar: UIView {
         lvName.font = UIFont.systemFont(ofSize: (0.09 * W - 8).clamped(17, px(25)), weight: .black)
         let le = max(back.frame.maxX, W - help.frame.minX) + 4
         lvName.frame = CGRect(x: le, y: y1, width: max(0, W - 2 * le), height: o)
-        chips.frame = CGRect(x: p, y: dp(60), width: W - 2 * p, height: dp(36))
-        let n = chipViews.count, sz = dp(n >= 4 ? 30 : 36), slot = dp(n >= 4 ? 34 : 42)
+        // .slot8: ô 46×41, ảnh 47, cách nhau 2 (màn thấp ≤ 740: ô 41×35, ảnh 41)
+        let thap = Dp.man.height <= 740, n = chipViews.count, co: CGFloat = thap ? 35 : px(41), sz: CGFloat = thap ? 41 : px(47)
+        chips.frame = CGRect(x: p, y: y1 + o + (thap ? -4 : px(2)) + gian / 2, width: W - 2 * p, height: co)
+        let slot = min(thap ? 41 : px(46), (W - px(55)) / CGFloat(max(1, n))) + px(2)
         var x = (chips.bounds.width - slot * CGFloat(n)) / 2
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for (i, (a, b, _)) in chipViews.enumerated() {
-            let r = CGRect(x: x + (slot - sz) / 2, y: (dp(36) - sz) / 2, width: sz, height: sz)
+            let r = CGRect(x: x + (slot - sz) / 2, y: (co - sz) / 2, width: sz, height: sz)
             let t = b.transform; b.transform = .identity
             a.frame = r; b.frame = r; b.transform = t
             if i < chipGlow.count { chipGlow[i].frame = CGRect(x: r.minX - 0.053 * sz, y: r.minY + 0.149 * sz, width: 1.106 * sz, height: 0.936 * sz) }
             x += slot
         }
         CATransaction.commit()
-        luot.frame = CGRect(x: p, y: dp(98), width: W - 2 * p, height: dp(48))
+        let cl = px(48); luot.frame = CGRect(x: p, y: TopBar.cao - cl + gian, width: W - 2 * p, height: cl)
     }
 }
 
@@ -736,12 +762,13 @@ final class BottomBar: UIView {
     var day = false { didSet { if day != oldValue { dots.isHidden = !day; setNeedsLayout() } } }
     /** 5 chấm tiến độ dạy, nằm cùng ô với Gợi ý (ẩn khi Gợi ý bấm được). */
     let dots = ChamDay()
-    static var cao: CGFloat { dp(74) }
+    /** .gp.dock của web: lề trên 5 + phím 52 + lề dưới 12 (màn thấp 2 + 48 + 9). */
+    static var cao: CGFloat { Dp.man.height <= 740 ? 59 : px(69) }
     func dung() { for v in [undo!, hint!, reset!] { addSubview(v) }; dots.isHidden = true; addSubview(dots) }
     override func layoutSubviews() {
         super.layoutSubviews()
         let W = bounds.width, inset: CGFloat = W <= 350 ? 10 : px(16)
-        let h: CGFloat = Dp.man.height <= 740 ? 48 : px(52), y = dp(4) + (dp(62) - h) / 2
+        let h: CGFloat = Dp.man.height <= 740 ? 48 : px(52), y: CGFloat = Dp.man.height <= 740 ? 2 : px(5)
         func dat(_ v: UIView, _ cx: CGFloat, _ w: CGFloat) {
             let t = v.transform; v.transform = .identity
             v.frame = CGRect(x: cx - w / 2, y: y, width: w, height: h); v.transform = t

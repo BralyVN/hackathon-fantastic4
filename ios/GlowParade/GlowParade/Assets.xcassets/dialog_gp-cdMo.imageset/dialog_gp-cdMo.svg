@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="512" height="512"><defs><linearGradient id="gpPearl" x2=".18" y2="1"><stop stop-color="#fff"/><stop offset=".56" stop-color="#f7fcff"/><stop offset="1" stop-color="#b5c9ee"/></linearGradient><linearGradient id="gpGold" x2=".15" y2="1"><stop stop-color="#fff2a7"/><stop offset=".55" stop-color="#ffc65a"/><stop offset="1" stop-color="#ec862b"/></linearGradient><linearGradient id="gpLake" x2=".18" y2="1"><stop stop-color="#9cf9ff"/><stop offset=".6" stop-color="#48bcef"/><stop offset="1" stop-color="#4070bb"/></linearGradient></defs><g fill="url(#gpPearl)" stroke="#62361f" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><g>
-    <path d="M8 16V10C8 -1 24 -1 24 9H20C20 3 12 4 12 10V16Z"/>
-    <rect x="4" y="13" width="24" height="16" rx="4" fill="url(#gpGold)"/>
-    <path d="M8 16H23" stroke="#fff2ae"/>
-    <path d="M14.7 22A2.6 2.6 0 1 1 17.3 22L18 25H14Z" fill="#754423" stroke="none"/>
-   </g>
-   </g></svg>

@@ -70,13 +70,11 @@ final class Kit {
         if let i = cache[k] { return i }
         if miss.contains(k) { return nil }
         // badges61() / Assets.veDd của bản Android: ảnh đom đóm dd{màu}{mặt} vẽ lại bằng Dom61 (cánh xoè 0,65), khung 210×204
-        var i = Kit.laDd(k) ? Kit.veDd(k) : Res.image("kit/\(k).webp")
+        var i = Kit.laDd(k) ? Kit.veDd(k) : Kit.laFf(k) ? Kit.veFf(k) : Res.image("kit/\(k).webp")
         if i == nil {
             if k.hasSuffix("_t") { i = Res.image("kit/\(k.dropLast(2)).webp") }
             else if k == "xnha" { i = Res.image("kit/inha.webp") }
             else if k == "xchoi" { i = Res.image("kit/ichoi.webp") }
-            else if k.count == 4 && k.hasPrefix("ff") && k.hasSuffix("m") { i = Res.image("kit/\(k.prefix(3)).webp")?.faded(0.6) }
-            else if k.count == 4 && k.hasPrefix("dd"), let m = k.last, "3LR".contains(m) { i = Res.image("kit/\(k.prefix(3))0.webp")?.matMoi(m) }
         }
         // giải nén sẵn để lúc vẽ không phải giải mã lại
         if let x = i { i = x.decoded() }
@@ -90,66 +88,62 @@ final class Kit {
     /** dd?0 thường, 1 cười, 2 buồn, 3 chớp mắt, L/R liếc trái/phải. Vẽ gấp đôi cho nét. */
     private static func veDd(_ k: String) -> UIImage? {
         let a = Array(k), c = Array("rgbyop").firstIndex(of: a[2]) ?? 0, m = a[3]
-        var o = Dom61.Opt()
+        var o = Dom61.Opt(); o.noShine = true
         if m == "L" { o.look = -1 } else if m == "R" { o.look = 1 }
         let face = Int(String(m)) ?? 0
         let f = UIGraphicsImageRendererFormat(); f.scale = 2; f.opaque = false
         return UIGraphicsImageRenderer(size: CGSize(width: 210, height: 204), format: f).image { ctx in
-            let g = ctx.cgContext; g.translateBy(x: 105, y: 102); g.scaleBy(x: 1.92, y: 1.92)
+            let g = ctx.cgContext; g.translateBy(x: 105, y: 101); g.scaleBy(x: 1.82, y: 1.82)   // web 1,92 thì đầu cánh bị khung cắt mất 5%
             Dom61.firefly(g, c, 0, 0, face, 0.65, o)
+        }
+    }
+
+    static func laFf(_ k: String) -> Bool {
+        let a = Array(k); return (a.count == 3 || a.count == 4 && "mn".contains(a[3])) && a[0] == "f" && a[1] == "f" && "rgbyop".contains(a[2])
+    }
+    /** Đom đóm trên thanh nhà: "ff?" đã về (sáng); chưa về: "ff?n" còn chút màu (saturate .35, contrast .9, brightness 1.02, rõ 85%),
+        "ff?m" ở màn dạy xám hẳn (grayscale 1, brightness 1.16, rõ 59%). */
+    private static func veFf(_ k: String) -> UIImage? {
+        let a = Array(k)
+        guard let x = veDd("dd\(a[2])0") else { return nil }
+        if a.count == 3 { return x }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 2; f.opaque = false; f.preferredRange = .standard
+        if a[3] == "n" {
+            return UIGraphicsImageRenderer(size: x.size, format: f).image { ctx in
+                let g = ctx.cgContext, r = CGRect(origin: .zero, size: x.size)
+                g.setAlpha(0.85); g.beginTransparencyLayer(auxiliaryInfo: nil); g.setAlpha(1)
+                x.draw(in: r)
+                g.setBlendMode(.saturation); g.setFillColor(UIColor(white: 0.5, alpha: 0.65).cgColor); g.fill(r)
+                g.setBlendMode(.normal); g.setFillColor(UIColor(white: 0.5, alpha: 0.09).cgColor); g.fill(r)
+                x.draw(in: r, blendMode: .destinationIn, alpha: 1)
+                g.endTransparencyLayer()
+            }
+        }
+        return UIGraphicsImageRenderer(size: x.size, format: f).image { ctx in
+            let g = ctx.cgContext, r = CGRect(origin: .zero, size: x.size)
+            g.setAlpha(0.59); g.beginTransparencyLayer(auxiliaryInfo: nil); g.setAlpha(1)
+            x.draw(in: r)
+            g.setBlendMode(.saturation); g.setFillColor(UIColor(white: 0.5, alpha: 1).cgColor); g.fill(r)
+            g.setBlendMode(.plusLighter); g.setFillColor(UIColor(white: 0.06, alpha: 1).cgColor); g.fill(r)
+            x.draw(in: r, blendMode: .destinationIn, alpha: 1)
+            g.endTransparencyLayer()
         }
     }
 
     /** Tỉ lệ rộng / cao. */
     func ratio(_ k: String) -> CGFloat {
-        if Kit.laDd(k) { return 210.0 / 204.0 }
+        if Kit.laDd(k) || Kit.laFf(k) { return 210.0 / 204.0 }
         if let m = meta[k], m.count >= 2, m[1] > 0 { return CGFloat(m[0] / m[1]) }
         if let i = img(k), i.size.height > 0 { return i.size.width / i.size.height }
         return 1
     }
     /** Tâm chân theo chiều ngang (0..1). */
     /** Cỡ ảnh gốc (điểm ảnh) ghi trong kit.json. */
-    func px(_ k: String) -> CGSize { if Kit.laDd(k) { return CGSize(width: 210, height: 204) }; return meta[k].flatMap { $0.count >= 2 ? CGSize(width: $0[0], height: $0[1]) : nil } ?? img(k)?.size ?? CGSize(width: 1, height: 1) }
+    func px(_ k: String) -> CGSize { if Kit.laDd(k) || Kit.laFf(k) { return CGSize(width: 210, height: 204) }; return meta[k].flatMap { $0.count >= 2 ? CGSize(width: $0[0], height: $0[1]) : nil } ?? img(k)?.size ?? CGSize(width: 1, height: 1) }
     func anchorX(_ k: String) -> CGFloat { meta[k].flatMap { $0.count > 2 ? CGFloat($0[2]) : nil } ?? 0.5 }
 }
 
 extension UIImage {
-    /** Mặt mới dựng từ ảnh dd?0 (ảnh chỉ có mặt thường và mặt vui): phủ màu da lấy hai bên lên mắt, rồi
-        "3" vẽ mi nhắm cong xuống (face 3 của firefly61), "L"/"R" vẽ lại con ngươi lệch trái/phải (look ±1 của web). */
-    func matMoi(_ kieu: Character) -> UIImage? {
-        guard let cg = cgImage else { return nil }
-        let w = cg.width, h = cg.height
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let raw = ctx.data else { return nil }
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
-        let d = raw.assumingMemoryBound(to: UInt8.self), bpr = ctx.bytesPerRow
-        func px(_ x: CGFloat, _ y: CGFloat) -> CGColor {
-            let o = max(0, min(h - 1, Int(y))) * bpr + max(0, min(w - 1, Int(x))) * 4
-            let a = max(1, CGFloat(d[o + 3])) / 255
-            return CGColor(red: CGFloat(d[o]) / 255 / a, green: CGFloat(d[o + 1]) / 255 / a, blue: CGFloat(d[o + 2]) / 255 / a, alpha: 1)
-        }
-        // mắt trong ảnh dd?0 (131–132 × 231–232 điểm ảnh): tâm (42,5 | 89; 94), tròn bán kính ~8, đo trên cả 6 màu
-        let k = CGFloat(w) / 132, ey = 94 * k, rx = 10.5 * k, ry = 11.5 * k
-        for x in [42.5 * k, 89 * k] {
-            let con = px(x, ey + 3 * k)
-            let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [px(x - rx - 2, ey), px(x + rx + 2, ey)] as CFArray, locations: [0, 1])!
-            ctx.saveGState(); ctx.addEllipse(in: CGRect(x: x - rx, y: ey - ry, width: rx * 2, height: ry * 2)); ctx.clip()
-            ctx.drawLinearGradient(gr, start: CGPoint(x: x - rx, y: ey), end: CGPoint(x: x + rx, y: ey), options: [])
-            ctx.restoreGState()
-            if kieu == "3" {
-                ctx.setStrokeColor(CGColor(red: 0.13, green: 0.10, blue: 0.16, alpha: 1)); ctx.setLineWidth(3.4 * k); ctx.setLineCap(.round)
-                ctx.move(to: CGPoint(x: x - 7.2 * k, y: ey + 0.5 * k)); ctx.addQuadCurve(to: CGPoint(x: x + 7.2 * k, y: ey + 0.5 * k), control: CGPoint(x: x, y: ey + 7 * k))
-                ctx.strokePath()
-            } else {
-                let hg: CGFloat = kieu == "L" ? -1 : 1, cx = x + hg * 4.6 * k, r = 8.4 * k, hr = 2.1 * k
-                ctx.setFillColor(con); ctx.fillEllipse(in: CGRect(x: cx - r, y: ey - r, width: 2 * r, height: 2 * r))
-                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.95))
-                ctx.fillEllipse(in: CGRect(x: cx - 0.6 * k + hg * 1.2 * k - hr, y: ey - 4 * k - hr, width: 2 * hr, height: 2 * hr))
-            }
-        }
-        return ctx.makeImage().map { UIImage(cgImage: $0) }
-    }
     /** Vẽ lại vào bộ nhớ (ảnh đã giải nén, scale 1 điểm ảnh = 1 điểm ảnh gốc). */
     func decoded() -> UIImage {
         guard let cg = cgImage else { return self }

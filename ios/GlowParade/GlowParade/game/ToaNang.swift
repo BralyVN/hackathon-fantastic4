@@ -9,7 +9,6 @@ final class ToaNang: UIView {
     private let fanL = CAGradientLayer(), matL = CAGradientLayer()
     private var hat: [(quang: CALayer, nhan: CALayer, glint: Bool)] = []
     private var link: CADisplayLink?
-    private var t0: CFTimeInterval = 0
     private static let VAO: CGFloat = 0.28, RA: CGFloat = 0.52   // bản 21/12: WIN_LIGHT_OUT 520 ms
     /** Gradient của web phủ hết khung theo màu cuối; ở đây kéo bán kính ra 1,3 lần cho chắc phủ tới góc màn hình. */
     private static let KEO: CGFloat = 1.3
@@ -56,19 +55,57 @@ final class ToaNang: UIView {
         CATransaction.commit()
     }
 
-    func chay() {
-        t0 = CACurrentMediaTime()
+    /** Đã đi được bao lâu (giây). Cộng dồn theo từng khung, mỗi khung tối đa 1/30 giây: máy khựng thì lớp sáng đứng chờ chứ không nhảy cóc. */
+    private var t: CGFloat = 0
+    private var truoc: CFTimeInterval = 0
+    private var kin: (() -> Void)?
+    /** Bước: 0 đang loang kín · 1 vừa kín, chờ khung kín lên màn hình rồi gọi kin · 2 giữ kín tới khi cảnh mới vẽ mượt · 3 đang mở ra. */
+    private var buocN = 0, muot = 0, giuTu: CFTimeInterval = 0
+    /** Thời gian đã giữ kín: chỉ làm hạt sáng bay tiếp, để lớp sáng không đứng hình. */
+    private var giu: CGFloat = 0
+
+    /** kin: gọi đúng lúc lớp sáng đã che kín màn hình; dựng cảnh mới (có thể nặng) trong đó. Lớp sáng giữ kín tới khi cảnh mới lên hình rồi mới mở,
+     *  nên người chơi không bao giờ thấy lại cảnh cũ. */
+    func chay(kin: (() -> Void)? = nil) {
+        self.kin = kin
         capNhat(0)
-        let l = CADisplayLink(target: self, selector: #selector(buoc))
+        let l = CADisplayLink(target: self, selector: #selector(buoc(_:)))
         l.add(to: .main, forMode: .common); link = l
     }
 
-    @objc private func buoc() {
-        let t = CGFloat(CACurrentMediaTime() - t0)
-        if t >= ToaNang.VAO + ToaNang.RA || superview == nil {
-            link?.invalidate(); link = nil; removeFromSuperview(); return
+    @objc private func buoc(_ l: CADisplayLink) {
+        if superview == nil { link?.invalidate(); link = nil; return }
+        let d = truoc == 0 ? 0 : l.timestamp - truoc
+        truoc = l.timestamp
+        switch buocN {
+        case 0:
+            t += CGFloat(min(d, 1 / 30.0))
+            if t >= ToaNang.VAO { t = ToaNang.VAO; buocN = 1 }
+            capNhat(t)
+        case 1:
+            let k = kin; kin = nil
+            #if DEBUG
+            let dau = CACurrentMediaTime()
+            #endif
+            k?()
+            buocN = k == nil ? 3 : 2; giuTu = CACurrentMediaTime(); truoc = 0
+            #if DEBUG
+            if k != nil { NSLog("GlowParade ToaNang: dựng cảnh %.0f ms", (giuTu - dau) * 1000) }
+            #endif
+        case 2:
+            muot = d > 0 && d < 0.034 ? muot + 1 : 0
+            giu += CGFloat(min(d, 1 / 30.0)); capNhat(t)
+            if muot >= 2 || CACurrentMediaTime() - giuTu > 0.5 {
+                buocN = 3
+                #if DEBUG
+                NSLog("GlowParade ToaNang: giữ kín %.0f ms", (CACurrentMediaTime() - giuTu) * 1000)
+                #endif
+            }
+        default:
+            t += CGFloat(min(d, 1 / 30.0))
+            if t >= ToaNang.VAO + ToaNang.RA { link?.invalidate(); link = nil; removeFromSuperview(); return }
+            capNhat(t)
         }
-        capNhat(t)
     }
 
     private func sm(_ p: CGFloat) -> CGFloat { let q = min(1, max(0, p)); return q * q * (3 - 2 * q) }
@@ -76,7 +113,7 @@ final class ToaNang: UIView {
     private func capNhat(_ t: CGFloat) {
         let vao = t < ToaNang.VAO
         let phase = vao ? t / ToaNang.VAO - 1 : (t - ToaNang.VAO) / ToaNang.RA
-        let clock = vao ? phase * 0.28 : t - ToaNang.VAO
+        let clock = vao ? phase * 0.28 : t - ToaNang.VAO + giu
         let w = max(1, bounds.width), h = max(1, bounds.height), r = min(w / 390, h / 740)
         let focus = sm(1 + phase)
         var x = w * 0.5, y = h * 0.39

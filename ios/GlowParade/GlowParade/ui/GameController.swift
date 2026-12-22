@@ -91,6 +91,12 @@ final class GameController: UIViewController, AppHost, GameHost {
         var man = 0
         #if DEBUG
         man = min(max(UserDefaults.standard.integer(forKey: "man"), 0), levels.count)
+        if QuayLuat.bat {
+            man = QuayLuat.man
+            for v in [hudV.top, hudV.baoV, hudV.khenV] as [UIView] { v.alpha = 0 }
+            hudV.bottom.alpha = QuayLuat.khoa == "3" ? 1 : 0   // bài Lùi lại cần thấy phím
+            QuayLuat.che.frame = view.bounds; QuayLuat.che.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(QuayLuat.che)
+        }
         #endif
         // vào màn đang dở (hoặc màn mới nhất đã mở); đã biết khu vườn thì mở vườn trước
         let li = man > 0 ? man - 1 : min(Prefs.int("li", 0), progress.unlocked())
@@ -129,6 +135,8 @@ final class GameController: UIViewController, AppHost, GameHost {
             after(1.0) { [weak self] in self?.moGioiThieu(n <= 0 ? -1 : min(4, n)) }
         }
         // bản thử: -moCD 1 → 1,2 giây sau mở bảng Cài đặt (thử hàng Ngôn ngữ, Xem lại phần giới thiệu)
+        if UserDefaults.standard.object(forKey: "moLuat") != nil { after(1.2) { [weak self] in self?.showCard(nil); self?.moLuat() } }   // mở bảng Luật chơi
+        if UserDefaults.standard.bool(forKey: "moSap") { after(1.2) { [weak self] in if let s = self { s.showCard(Cards.sapRaMat(app: s, n: s.levels.count, coQuyen: false) {}) } } }
         if UserDefaults.standard.bool(forKey: "moCD") { after(1.2) { [weak self] in if let s = self { CaiDat.mo(s) } } }
         // bản thử so màu: -chup 5 → sau 5 giây app tự chụp đúng điểm ảnh nó vẽ (sRGB 8 bit) vào Documents/chup.png,
         // để so máy thật với máy ảo cùng cỡ màn hình mà không qua màn hình (True Tone, Night Shift, độ sáng)
@@ -162,14 +170,16 @@ final class GameController: UIViewController, AppHost, GameHost {
         game.frame = b
         let tc = TopBar.cao, bc = BottomBar.cao
         hudV.top.frame = CGRect(x: s.left, y: s.top, width: b.width - s.left - s.right, height: tc)
-        hudV.bottom.frame = CGRect(x: s.left, y: b.height - max(s.bottom, dp(8)) - bc, width: b.width - s.left - s.right, height: bc)
+        let dayY = b.height - max(s.bottom, dp(8)) - bc
+        hudV.bottom.frame = CGRect(x: s.left, y: dayY - nangD, width: b.width - s.left - s.right, height: bc)
         // bản 21/12: màn dạy cũng có thanh sao (3 sao + đốm theo kịch bản) nên thanh trên giữ nguyên chiều cao
-        let pt = s.top + tc, pb = b.height - hudV.bottom.frame.minY
+        let pt = s.top + tc, pb = b.height - dayY
         if game.padTop != pt || game.padBottom != pb { game.padTop = pt; game.padBottom = pb; game.layoutBoard() }
         let bw = b.width - dp(40)
         let bs = hudV.baoV.sizeThatFits(CGSize(width: bw, height: 400))
         let w = min(bs.width, bw)
-        hudV.baoV.frame = CGRect(x: (b.width - w) / 2, y: hudV.bottom.frame.minY - dp(8) - bs.height, width: w, height: bs.height)
+        // §2.6: thông báo bám ngay dưới thanh sao
+        hudV.baoV.frame = CGRect(x: (b.width - w) / 2, y: s.top + tc + hudV.top.gian, width: w, height: bs.height)
         overlay.frame = b
         cardHost.frame = b
     }
@@ -239,23 +249,60 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
 
     /** Chưa ra khu vườn lần nào (chưa thắng đủ 5 màn dạy luật). */
-    private func chuaVuon() -> Bool { !(progress.vi.has("vv") || progress.moHet || (5..<levels.count).contains { progress.stars($0) > 0 }) }
+    private func chuaVuon() -> Bool { !(progress.vi.has("vv") || (5..<levels.count).contains { progress.stars($0) > 0 }) }
 
     // ---------- AppHost ----------
     func haptic(_ style: String) { Rung.buzz(style) }
 
     func playLevel(_ i: Int) {
         if !overlay.isHidden && game.nguon == "app_open" { game.nguon = "garden" }
-        showOverlay(nil); showCard(nil)
+        // vào từ khu vườn: giữ khu vườn trên màn hình tới khi nền của màn đã vẽ xong rồi mới đóng, khỏi lộ sân trống
+        let tuVuon = !overlay.isHidden
+        if !tuVuon { showOverlay(nil) }
+        showCard(nil)
         let n = i.clamped(0, levels.count - 1)
         Prefs.set("li", n)
         game.load(n)
-        after(0.05) { [weak self] in self?.luatMoi(n) }
+        let vao: () -> Void = { [weak self] in
+            guard let s = self else { return }
+            if tuVuon { s.showOverlay(nil) }
+            after(0.05) { [weak self] in self?.luatMoi(n) }
+            s.tenCanh(n)
+        }
+        if !tuVuon { vao(); return }
+        overlay.isUserInteractionEnabled = false
+        let id = game.loadId
+        var da = false
+        let mot: () -> Void = { [weak self] in
+            if da { return }
+            da = true
+            self?.overlay.isUserInteractionEnabled = true
+            if self?.game.loadId == id { vao() }
+        }
+        game.khiNenXong(mot)
+        after(1.5, mot)   // dự phòng: nền lâu quá thì vẫn vào
+    }
+
+    func nauTruoc(_ i: Int) {
+        after(1) { [weak self] in
+            guard let s = self, s.manTai == nil else { after(2.5) { [weak self] in self?.game.nauTruoc(i) }; return }
+            s.game.nauTruoc(i)
+        }
+    }
+
+    /** §2.6: tên khu dưới thanh sao khi vào màn, 1,9 s; màn mốc thêm " · Màn khó" trên nền cam (tenCanh của web). Màn dạy không có. */
+    private func tenCanh(_ li: Int) {
+        if game.isTutorial { hudV.tatBaoNgay(); return }
+        let kho = levels[li].dinh
+        hudV.bao(Chu.at("tg", Theme.so(li)) + (kho ? " · " + Chu.T("kho") : ""), 1.9, kho: kho)
     }
 
     /** Thẻ luật mới khi vào màn có luật đó (TheLuat, mỗi luật một lần). */
     private func luatMoi(_ li: Int) {
         guard overlay.isHidden, cardHost.isHidden, game.li == li, let k = TheLuat.can(li) else { return }
+        #if DEBUG
+        if QuayLuat.bat { return }
+        #endif
         showCard(TheLuat.the(k) { [weak self] in self?.showCard(nil) })
         #if DEBUG
         if DoDai.bat { after(3) { [weak self] in if self?.game.li == li { self?.showCard(nil) } } }
@@ -334,7 +381,6 @@ final class GameController: UIViewController, AppHost, GameHost {
         case "hieu": return sfx.on
         case "rung": return Rung.on
         case "tb": return progress.vi.optInt("tb") == 1 && tbQuyen
-        case "mohet": return progress.moHet
         default: return false
         }
     }
@@ -345,7 +391,6 @@ final class GameController: UIViewController, AppHost, GameHost {
         case "hieu": sfx.on = bat; Prefs.set("snd", bat)
         case "rung": Rung.on = bat; Prefs.set("rung", bat)
         case "tb": if bat { batNhac(tuCaiDat: true) } else { progress.vi.put("tb", 0); progress.save(); Nhac.huy(); Do.nguoi("notif_on", "0") }
-        case "mohet": progress.moHet = bat; refreshTexts()
         default: break
         }
         hudV.setSound(sfx.amBat)
@@ -433,11 +478,11 @@ final class GameController: UIViewController, AppHost, GameHost {
         v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         v.layer.zPosition = 999
         v.tieng = { [weak self] k, r, g in self?.sfx.play(k, rate: r, vol: 0.9 * g) }
-        v.phuAm = { [weak self] c in
+        v.phuAm = { [weak self, weak v] c in
             guard let self = self else { return }
             let o = ToaNang(frame: self.view.bounds, cua: c, gioi: Theme.so(self.game.li))
             o.layer.zPosition = 1000
-            self.view.addSubview(o); o.chay()
+            self.view.addSubview(o); o.chay(kin: { [weak v] in v?.het() })
         }
         v.xong = { [weak self, weak v] in
             v?.removeFromSuperview()
@@ -459,14 +504,33 @@ final class GameController: UIViewController, AppHost, GameHost {
         Do.su("rules_open", ["source": "in_level", "level": game.li + 1, "has_new": BangLuat.coMoi(self)])
         Do.man("rules")
         sfx.play("go", vol: 0.6)
-        showCard(BangLuat.bang(self, co: game.coTrongMan(), daXem: { [weak self] in self?.hud() }) { [weak self] in self?.showCard(nil) })
+        showCard(BangLuat.bang(self, co: game.coTrongMan(), bai: game.isTutorial ? min(4, game.li) : nil, daXem: { [weak self] in self?.hud() }) { [weak self] in self?.showCard(nil) })
     }
-    func say(_ text: String?, warn: Bool) { hudV?.say(text, warn: warn) }
-    func bao(_ text: String) { hudV.bao(text, 2.6) }
+    /** Nút "?" ở khu vườn (22/12): cùng bảng Luật chơi, không đánh dấu luật nào của màn đang chơi. */
+    func moLuatVuon(_ dong: @escaping () -> Void) {
+        Do.su("rules_open", ["source": "garden", "level": game.li + 1, "has_new": BangLuat.coMoi(self)])
+        Do.man("rules")
+        showCard(BangLuat.bang(self, co: [], daXem: dong) { [weak self] in self?.showCard(nil) })
+    }
+    func say(_ text: String?, warn: Bool) {
+        #if DEBUG
+        if QuayLuat.bat { return }
+        #endif
+        hudV?.say(text, warn: warn)
+    }
+    func bao(_ text: String) {
+        #if DEBUG
+        if QuayLuat.bat { return }
+        #endif
+        hudV.bao(text, 2.6)
+    }
     func coThe() -> Bool { !cardHost.isHidden || !overlay.isHidden }
     /** Chữ khen nằm dưới thanh lượt, cách một khoảng 23–36 điểm (3,2% chiều cao sân) như positionPraise8 của web. */
     func khen(_ text: String, theo: Bool) {
         guard !text.isEmpty else { return }
+        #if DEBUG
+        if QuayLuat.bat { return }
+        #endif
         let top = hudV.top, sanCao = hudV.bottom.frame.minY - top.frame.maxY
         let y = top.frame.minY + top.luot.frame.maxY + max(23, min(36, sanCao * 0.032))
         // bản 21/12 (§6.1): chữ khen của đàn cuối (thắng màn) chỉ 1020 ms thay vì 1120 ms
@@ -475,6 +539,11 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
     /** Chấm lượt 15 điểm rời ô vừa dùng trên thanh lượt, vòng ra một bên rồi lao vào đèn vừa chạm trong 0,34 s, nhỏ và mờ dần (domBay của web). */
     /** Màn dạy: chạm dồn khi chưa tới lượt chạm thì đồng hồ cát hiện giữa màn, lật qua lật lại rồi mờ đi trong 1,3 s (#dongho của web). */
+    private var nangD: CGFloat = 0
+    func khe(nang: CGFloat, gian: CGFloat, dem: CGFloat) {
+        if hudV.baoV.pad.top != dem { hudV.baoV.pad.top = dem; hudV.baoV.pad.bottom = dem; view.setNeedsLayout() }
+        if nangD != nang || hudV.top.gian != gian { nangD = nang; hudV.top.gian = gian; view.setNeedsLayout() }
+    }
     func nutLui() -> CGPoint? {
         guard let u = hudV?.bottom.undo, !u.isHidden, let g = game else { return nil }
         return u.convert(CGPoint(x: u.bounds.midX, y: 0), to: g)
@@ -529,10 +598,10 @@ final class GameController: UIViewController, AppHost, GameHost {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { v.removeFromSuperlayer() }
     }
     /** Lớp sáng ấm từ cửa nhà phủ kín màn hình ngay trước thẻ thắng, rồi mở ra trên thẻ (cua: theo toạ độ bàn chơi). */
-    func nangVao(_ cua: CGPoint) {
+    func nangVao(_ cua: CGPoint, kin: @escaping () -> Void) {
         let v = ToaNang(frame: view.bounds, cua: game.convert(cua, to: view), gioi: Theme.so(game.li))
         v.layer.zPosition = 1000
-        view.addSubview(v); v.chay()
+        view.addSubview(v); v.chay(kin: kin)
     }
 
     func won(_ stars: Int) {
@@ -568,6 +637,7 @@ final class GameController: UIViewController, AppHost, GameHost {
                              tiep: tiep, moi: thap.moi))
         Do.man("win_card")
         datCanhThang(stars)
+        nauTruoc(i + 1)
         #if DEBUG
         if DoDai.bat { after(7) { [weak self] in if self?.game.li == i { self?.daiSang(i) } } }
         #endif
@@ -575,7 +645,7 @@ final class GameController: UIViewController, AppHost, GameHost {
 
     /** Cảnh rạng đông của bản web phía sau thẻ thắng: trời theo thế giới, quạt tia, đàn đom đóm bay vòng quanh nhà. */
     private func datCanhThang(_ stars: Int) {
-        guard thangThe, let the = cardHost.subviews.last else { return }
+        guard thangThe, let the = cardHost.subviews.first(where: { $0.accessibilityIdentifier == "thang" }) else { return }
         let mau = game.S.s.filter { $0.st != St.MERGED && $0.st != St.UNBORN }.map { $0.q }
         let c = CanhThang(kit: kit, li: game.li, flies: mau, stars: stars, the: the)
         c.frame = cardHost.bounds; c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -589,10 +659,15 @@ final class GameController: UIViewController, AppHost, GameHost {
             an.forEach { $0.isHidden = false }
             if let s = self, s.overlay.isHidden { s.game.resume() }
         }
+        // đang có lớp sáng che kín thì cảnh hiện đủ ngay ở dưới nó; không có (bản thử -xemThang) thì mờ dần ra
+        if view.subviews.contains(where: { $0 is ToaNang }) { return }
         c.alpha = 0
         UIView.animate(withDuration: 0.25) { c.alpha = 1 }
     }
 
+    #if DEBUG
+    private var thuThuaN = 0
+    #endif
     func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool, _ tangDom: Bool) {
         let i = game.li
         // thẻ tự trừ hạt sương, trả gợi ý và đóng thẻ; ở đây chỉ vào lại màn
@@ -609,6 +684,20 @@ final class GameController: UIViewController, AppHost, GameHost {
                 s.game.nguon = "buy_retry"; s.game.choiLaiThem(Progress.THEM); s.hud() }))
         Do.man("lose_card")
         #if DEBUG
+        // bản thử: -thuLop 12 -thuThua LMLL → thua lần n thì tự bấm theo chữ thứ n (L: Chơi lại, M: mua thêm đốm), ghi số sao, đốm, gợi ý ra log
+        if let ds = UserDefaults.standard.string(forKey: "thuThua").map(Array.init) {
+            let n = thuThuaN; thuThuaN += 1
+            NSLog("thuThua: thua lần %d · được cộng gợi ý: %@ · được tặng đốm: %@ · gợi ý còn %d", n + 1, tang ? "có" : "không", tangDom ? "có" : "không", game.goiCon)
+            if n < ds.count {
+                after(1.6) { [weak self] in
+                    guard let s = self, s.game.li == i else { return }
+                    s.progress.traGoi(i); s.showCard(nil)
+                    if ds[n] == "M" { _ = s.progress.tru(Progress.GIA_DOM); s.game.choiLaiThem(Progress.THEM); s.hud() } else { s.playLevel(i) }
+                    let ghi = { (luc: String) in NSLog("thuThua:   vào lại (%@) %@: sao %d · đốm hiện %d/%d · gợi ý %d", String(ds[n]), luc, s.game.saoHien(), s.game.domHien - s.game.domAn, s.game.domTong, s.game.goiCon) }
+                    ghi("ngay"); after(2.3) { ghi("sau 2,3 s") }
+                }
+            }
+        }
         if DoDai.bat { after(3) { [weak self] in if self?.game.li == i { self?.playLevel(i) } } }
         #endif
     }

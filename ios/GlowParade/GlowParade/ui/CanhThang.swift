@@ -18,7 +18,6 @@ final class CanhThang: UIView {
     private let quat = [CALayer(), CALayer()] // hai quạt tia
     private let nang = CALayer()             // quầng mặt trời
     private let quangNha = [CALayer(), CALayer()] // quầng quanh mái nhà và quanh cửa
-    private var anh: [String: UIImage] = [:] // ảnh đom đóm, cánh đã vẽ sẵn đúng cỡ
     private let troiDong = Ve()              // sao, sao băng, mặt trời, hạt vàng quanh quầng sáng
     private let datL = CALayer()             // mặt đất, cây, nhà vẽ sẵn (che phần tia dưới chân trời)
     private let nhaL = CALayer()             // cửa sổ ấm + cổng xoáy đặt lên nhà vẽ sẵn
@@ -284,26 +283,36 @@ final class CanhThang: UIView {
                         dung(id, x + side * dx * r, top + dy * r, h * r, mirror: false, tint: rgb)
                     }
                     for n in 0..<5 { at("c1_0", 110 + CGFloat(n) * 51, 8, 84 + 21 * sin(CGFloat(n) * 3 + side), [0.34, 0.55, 0.66]) }
-                    at("c1_0", 155, 12, 65, [0.41, 0.75, 0.72])
-                    at("c1_6", 112, 9, 64, [0.54, 0.76, 0.75])
-                    at("c1_3", 184, 12, 36, [0.65, 0.8, 1])
-                    at("c1_2", 146, 5, side < 0 ? 47 : 39, [0.91, 0.82, 0.91])
-                }
-            } else {
-                // themedGrove: ba lớp cây của thế giới, bên phải lật gương
-                for side: CGFloat in [-1, 1] {
-                    func stamp(_ w: Int, _ id: Int, _ off: CGFloat, _ h: CGFloat, _ shade: [CGFloat]) {
-                        dung("world\(w)_\(id)", x + side * off * u, top + 0.06 * u, h * u, mirror: side > 0, tint: shade)
-                    }
-                    stamp(realm == 8 ? 2 : realm, 0, 1.86, side < 0 ? 1.51 : 1.26, [0.5, 0.52, 0.69])
-                    stamp(realm, side < 0 ? 1 : 2, 1.59, side < 0 ? 0.77 : 0.65, [0.77, 0.76, 0.88])
-                    stamp(realm, side < 0 ? 2 : 1, 1.16, 0.41, [0.86, 0.84, 0.92])
                 }
             }
+            veDoTrangTri(g, x)
             // nhà: chân ngay mép trên thẻ
             let nk = Theme.nha(realm), rt = kit.ratio(nk)
             dung(nk, x, top + 4 * r + 0.05 * u, 2.45 / (rt > 0 ? rt : 1) * u, mirror: false, tint: [0.92, 0.90, 1])
             UIGraphicsPopContext()
+        }
+    }
+
+    /** Bộ đồ hai bên nhà bản 22/12 (rewardProps25): [ảnh, lệch ngang, lệch dọc, cao, nhuộm], đơn vị 1/83 ô. */
+    private static let DO: [Int: [(String, CGFloat, CGFloat, CGFloat, [CGFloat])]] = [
+        0: [("c1_0", -95, 9, 44, [0.16, 0.4, 0.79]), ("c1_0", 95, 9, 38, [0.15, 0.38, 0.78]), ("c1_6", -157, 6, 68, [0.29, 0.62, 0.95]), ("c1_3", -174, 5, 24, [0.52, 0.66, 0.86]),
+            ("c1_4", -120, 3, 49, [0.91, 0.82, 1]), ("c1_6", 130, 7, 60, [0.34, 0.65, 0.98]), ("c1_4", 169, 3, 41, [0.81, 0.78, 1]), ("c1_3", 110, 5, 22, [0.64, 0.76, 0.94])],
+        2: [("world2_1", -148, 5, 66, [0.88, 0.88, 1]), ("world2_2", -113, 1, 24, [1, 0.9, 0.89]), ("world2_1", 164, 6, 47, [0.73, 0.79, 0.93]), ("world2_2", 128, 3, 43, [1, 0.97, 0.95])],
+        4: [("world4_0", -152, 4, 84, [0.81, 0.76, 0.93]), ("world4_2", -114, 2, 36, [1, 0.85, 0.96]), ("world4_1", 147, 4, 65, [0.97, 0.87, 0.98]), ("world4_2", 103, 3, 28, [0.93, 0.84, 0.94])],
+        6: [("world6_0", -146, 4, 95, [0.79, 0.85, 1]), ("world6_2", -109, 3, 36, [0.77, 0.94, 1]), ("world6_1", 145, 5, 57, [0.76, 0.79, 0.96]), ("world6_2", 111, 2, 39, [0.9, 1, 1])],
+        8: [("world8_1", -147, 4, 74, [0.91, 0.83, 0.82]), ("world8_2", 144, 4, 63, [0.95, 0.84, 0.89])]
+    ]
+    /** drawRewardProps25: màn rộng thì dãn ra tới 1,22 lần; mỗi món có bóng đất mềm; bên phải lật gương. */
+    private func veDoTrangTri(_ g: CGContext, _ x: CGFloat) {
+        let rong = max(1, min(1.22, (W / r / 2 - 95) / 100))
+        let bong = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [1, 0.79, 0.38, 0.07, 0].map { UIColor(red: 10 / 255, green: 7 / 255, blue: 28 / 255, alpha: $0 * 0.53).cgColor } as CFArray, locations: [0, 0.28, 0.54, 0.82, 1])!
+        for side: CGFloat in [-1, 1] {
+            for (id, dx, dy, h, rgb) in CanhThang.DO[realm] ?? [] where (dx < 0) == (side < 0) {
+                let at = x + side * (95 + (abs(dx) - 95) * rong) * r
+                g.saveGState(); g.translateBy(x: at, y: top + (dy - 4) * r); g.scaleBy(x: kit.ratio(id) * h * 0.57 * r, y: h * 0.16 * r)
+                g.drawRadialGradient(bong, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: []); g.restoreGState()
+                dung(id, at, top + dy * r, h * r, mirror: side > 0, tint: rgb)
+            }
         }
     }
 
@@ -491,10 +500,6 @@ final class CanhThang: UIView {
         return (X, Y, size, f * 0.237 - 0.058 * sin(q * 2), f)
     }
 
-    private lazy var canh: UIImage? = {
-        guard let cb = kit.img("canh"), let cg = cb.cgImage, let half = cg.cropping(to: CGRect(x: cg.width / 2, y: 0, width: cg.width - cg.width / 2, height: cg.height)) else { return nil }
-        return UIImage(cgImage: half)
-    }()
 
     /** drawVictoryFlights: đàn bay ra từ cửa rồi lượn vòng, bụng rắc vệt sáng. */
     private func veDom(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ u: CGFloat) {
@@ -530,38 +535,14 @@ final class CanhThang: UIView {
         UIGraphicsPushContext(g)
         g.interpolationQuality = .low
         for o in cons.sorted(by: { $0.size < $1.size }) {
-            let h = 100 * o.size
             let beat = calm ? 0.56 : 0.55 + 0.37 * sin((20.6 + CGFloat(o.i) * 0.73) * t + CGFloat(o.i) * 2)
-            let ph = (t * 1.2 + CGFloat(o.i) * 1.71).truncatingRemainder(dividingBy: 4.2)
-            let glow = calm ? 0.5 : 0.5 + 0.5 * sin(2.86 * t + CGFloat(o.i))
+            let phase = (t * 1.2 + CGFloat(o.i) * 1.71).truncatingRemainder(dividingBy: 4.2)
             g.saveGState(); g.translateBy(x: o.X, y: o.Y); g.rotate(by: o.bank)
-            shine(g, 0, 34 * o.size, (43 + glow * 8) * o.size, CanhThang.COLS[o.c % 6], 0.65)
-            if let wing = sprite("canh", canh, hMax * 1.22 * 0.5, hMax * 1.22 * 0.34) {
-                let Wd = h * 1.22
-                for sd: CGFloat in [-1, 1] {
-                    g.saveGState(); g.translateBy(x: 0, y: -h * 0.03); g.scaleBy(x: sd, y: 1); g.rotate(by: -0.30 - 0.30 * beat)
-                    wing.draw(in: CGRect(x: 0, y: -Wd * 0.17, width: Wd * 0.5, height: Wd * 0.34), blendMode: .normal, alpha: 0.68)
-                    g.restoreGState()
-                }
-            }
-            let kk = "dd\(COL[o.c % COL.count])\(calm ? 1 : ph > 4 ? 3 : ph > 2.4 ? 0 : 1)"  // web: phase>4 chớp mắt
-            if let im = sprite(kk, kit.img(kk), hMax * kit.ratio(kk), hMax) {
-                let w = h * kit.ratio(kk)
-                im.draw(in: CGRect(x: -w * kit.anchorX(kk), y: -h / 2, width: w, height: h))
-            }
+            g.scaleBy(x: o.size, y: o.size)
+            Dom61.veSan(g, o.c % 6, t, CGFloat(o.i), calm || phase < 1.7 ? 4 : phase > 4 ? 3 : phase > 2.4 ? 0 : 1, beat, net: hMax / 100 * Net.sc, calm: calm)
             g.restoreGState()
         }
         UIGraphicsPopContext()
-    }
-
-    /** Ảnh src vẽ lại một lần ở cỡ w × h điểm (8 bit, đúng tỉ lệ màn hình), giữ trong bộ nhớ của cảnh. */
-    private func sprite(_ k: String, _ src: UIImage?, _ w: CGFloat, _ h: CGFloat) -> UIImage? {
-        let key = "\(k)@\(Int(w * 10))x\(Int(h * 10))"
-        if let i = anh[key] { return i }
-        guard let src = src, w >= 1, h >= 1 else { return nil }
-        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
-        let i = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f).image { _ in src.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }
-        anh[key] = i; return i
     }
 
     /** Ảnh quầng tròn vẽ sẵn (shine của bản web): màu c đục .75 ở tâm, .27 ở nửa bán kính, trong suốt ở mép. */

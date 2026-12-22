@@ -373,7 +373,7 @@ final class GioiThieu: UIView {
                                      NSLayoutConstraint(item: c, attribute: .centerY, relatedBy: .equal, toItem: self, attribute: .bottom, multiplier: 0.52, constant: 0)])
         bang = c; bangRong = r
         if ong == nil {
-            let o = Bo(3, kit: kit, canh: canhAnh)
+            let o = Bo(3)
             ongV.layer.addSublayer(o.goc); ong = o
         }
         setNeedsLayout(); layoutIfNeeded()
@@ -394,10 +394,6 @@ final class GioiThieu: UIView {
     }
 
     // ---------- dựng cảnh ----------
-    private lazy var canhAnh: CGImage? = {
-        guard let cb = kit.img("canh"), let cg = cb.cgImage else { return nil }
-        return cg.cropping(to: CGRect(x: cg.width / 2, y: 0, width: cg.width - cg.width / 2, height: cg.height))
-    }()
     private lazy var warm = GameView.radial(UIColor(255, 196, 110), 160).cgImage
     private lazy var trang = GameView.radial(.white, 64).cgImage
     private lazy var bongAnh = GameView.radial(UIColor(10, 7, 28), 64, al: [1, 0.79, 0.38, 0.07, 0], loc: [0, 0.28, 0.54, 0.82, 1]).cgImage
@@ -519,7 +515,7 @@ final class GioiThieu: UIView {
         noiG.sublayers?.forEach { $0.removeFromSuperlayer() }
         tren.sublayers?.forEach { $0.removeFromSuperlayer() }
         bos = []; bongs = []; hoi = []; den = []; mats = []; vong = []; vongAn = nil; tay = nil; giots = []; dos = []; bongDo = []; tim = nil
-        func bo(_ k: Int) -> Bo { let b = Bo(k, kit: kit, canh: canhAnh); bos.append(b); return b }
+        func bo(_ k: Int) -> Bo { let b = Bo(k); bos.append(b); return b }
         switch max(0, n) {
         case 0:
             for (_, x, y, z) in GioiThieu.CHAO { noiG.addSublayer(lopBong(x, y + 56 * z, 42 * z, 10 * z, 0.32)) }
@@ -1025,34 +1021,33 @@ final class GioiThieu: UIView {
     }
 }
 
-/** Một chú đom đóm của phần giới thiệu: quầng màu dưới bụng, hai cánh vỗ, thân (ảnh dd của bộ hình: 0 mặt thường, 1 mặt vui), quầng bụng.
+/** Một chú đom đóm của phần giới thiệu, ghép từ các phần vẽ sẵn của Dom61 (hình 22/12): quầng màu dưới bụng, hai đôi cánh vỗ riêng, thân đổi nét mặt.
  *  Toạ độ trong lớp theo đơn vị của firefly61 trên web (thân cao khoảng 93). */
 private final class Bo {
-    let goc = CALayer(), quang = CALayer(), than = CALayer(), bung = CALayer()
-    let canh = [CALayer(), CALayer()]
+    let goc = CALayer(), quang = CALayer(), than = CALayer()
+    /** Cánh sau và cánh trước của từng bên (trái, phải); lớp cha lật trái phải. */
+    let canh = [(CALayer(), CALayer()), (CALayer(), CALayer())]
     let k: Int
-    private let kit: Kit
     private var mat = -1
+    private static let NET: CGFloat = 5
 
-    init(_ k: Int, kit: Kit, canh anh: CGImage?) {
-        self.k = k; self.kit = kit
-        let q = CanhThang.quang(GioiThieu.COLS[k], 128)
-        quang.contents = q; quang.compositingFilter = "plusL"
-        quang.bounds = CGRect(x: 0, y: 0, width: 102, height: 102); quang.position = CGPoint(x: 0, y: 34); quang.opacity = 0.65
+    init(_ k: Int) {
+        self.k = k
+        quang.contents = Dom61.quangMem(k).cgImage
+        quang.bounds = CGRect(x: 0, y: 0, width: 107.4, height: 107.4); quang.position = CGPoint(x: 0, y: 25.4)
         goc.addSublayer(quang)
-        for c in canh {
-            c.contents = anh; c.anchorPoint = CGPoint(x: 0, y: 0.5)
-            c.bounds = CGRect(x: 0, y: 0, width: 61, height: 41.48); c.position = CGPoint(x: 0, y: -3); c.opacity = 0.68
-            goc.addSublayer(c)
+        for (i, c) in canh.enumerated() {
+            let ben = CALayer(); ben.setAffineTransform(CGAffineTransform(scaleX: i == 0 ? -1 : 1, y: 1)); goc.addSublayer(ben)
+            for (l, ten, o) in [(c.0, "sau", Dom61.O_SAU), (c.1, "truoc", Dom61.O_TRUOC)] { Bo.dan(l, Dom61.phan(ten, k, 0, Bo.NET), o); ben.addSublayer(l) }
         }
-        let kk = "dd\(COL[k])0"
-        than.bounds = CGRect(x: 0, y: 0, width: 93 * kit.ratio(kk), height: 93)   // firefly61 cao từ râu (-46) tới đáy bụng (47)
-        than.anchorPoint = CGPoint(x: kit.anchorX(kk), y: 0.5); than.position = .zero
-        than.minificationFilter = .trilinear
+        Bo.dan(than, nil, Dom61.O_THAN)
         goc.addSublayer(than)
-        bung.contents = q; bung.compositingFilter = "plusL"
-        bung.bounds = CGRect(x: 0, y: 0, width: 54, height: 54); bung.position = CGPoint(x: 0, y: 39)
-        goc.addSublayer(bung)
+    }
+    /** Lớp ảnh chiếm ô o trong hệ của lớp cha; phép biến hình xoay quanh gốc toạ độ của hệ đó. */
+    private static func dan(_ l: CALayer, _ anh: UIImage?, _ o: CGRect) {
+        l.contents = anh?.cgImage; l.minificationFilter = .trilinear
+        l.anchorPoint = CGPoint(x: -o.minX / o.width, y: -o.minY / o.height)
+        l.bounds = CGRect(origin: .zero, size: o.size); l.position = .zero
     }
 
     /** bug của web: lắc lư theo nhịp riêng, nghiêng bank, cỡ z, ở (x, y) trong khung 390 × 790. */
@@ -1069,18 +1064,12 @@ private final class Bo {
     func hinh(_ t: CGFloat, _ mood: Int, calm: Bool) {
         let K = CGFloat(k)
         let fl: CGFloat = calm ? 0.6 : 0.52 + 0.43 * sin((mood == 7 ? 35 : 15.2) * t + K * 4.3)
-        let glow: CGFloat = calm ? 0.5 : 0.5 + 0.5 * sin(2.86 * t + K * 1.62)
-        let s1 = (43 + glow * 8) / 51
-        quang.setAffineTransform(CGAffineTransform(scaleX: s1, y: s1))
-        let s2 = (21 + glow * 6) / 27
-        bung.setAffineTransform(CGAffineTransform(scaleX: s2, y: s2)); bung.opacity = Float(0.43 + glow * 0.34)
-        let th = -0.30 - 0.30 * fl
-        for (i, c) in canh.enumerated() {
-            c.setAffineTransform(CGAffineTransform(rotationAngle: th).concatenating(CGAffineTransform(scaleX: i == 0 ? -1 : 1, y: 1)))
-        }
+        let glow = Dom61.nhip(t, K * 1.62, calm), s1 = (36 + 25 * glow) / 61
+        quang.setAffineTransform(CGAffineTransform(scaleX: s1, y: s1)); quang.opacity = Float(0.34 + 0.60 * glow)
+        for c in canh { c.0.setAffineTransform(Dom61.gocSau(fl)); c.1.setAffineTransform(Dom61.gocTruoc(fl)) }
         let (face, joy) = Bo.matTheo(k, t, mood, calm)
-        let m = face == 1 || joy ? 1 : face == 3 ? 3 : 0
-        if m != mat { mat = m; than.contents = kit.img("dd\(COL[k])\(m)")?.cgImage }
+        let m = joy ? 4 : mood == 2 && face == 0 ? 2 : face
+        if m != mat { mat = m; than.contents = Dom61.phan("than", k, m, Bo.NET).cgImage }
     }
 
     /** faceFor của web: 0 mặt thường, 1 vui, 2 lo, 3 chớp mắt; joy là ăn mừng. Chớp mắt giữ nguyên ảnh đang hiện. */

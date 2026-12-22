@@ -1,9 +1,17 @@
 // Bảng Cài đặt mở từ nút bánh răng ở khu vườn (chuyển từ ui/CaiDat.kt của app Android, viết lại bằng UIKit):
 // khung vàng hai viền như mọi bảng chung, đom đóm vàng nghiêng ở góc trái, nút đóng vuông vàng,
-// nhóm "Âm thanh" (nhạc nền, hiệu ứng, rung), "Chung" (thông báo, ngôn ngữ, chính sách, điều khoản, hỗ trợ)
-// và "Chơi thử" (mở khoá tất cả màn, xoá hết chơi lại từ đầu); cuối bảng là số phiên bản.
+// nhóm "Âm thanh" (nhạc nền, hiệu ứng, rung), "Chung" (thông báo, ngôn ngữ, chính sách, điều khoản, hỗ trợ); cuối bảng là số phiên bản.
 // Biểu tượng vẽ lại từ path SVG của artifact (bộ đọc path SVG nhỏ ở cuối tệp, Cards.swift cũng dùng).
+import SafariServices
 import UIKit
+
+/** Trang chính sách, điều khoản và nơi hỗ trợ của Braly (anh Thực gửi 22/12). */
+enum LienKet {
+    static let BAO_MAT = URL(string: "https://bralyvn.com/privacy-policy")!
+    static let DIEU_KHOAN = URL(string: "https://bralyvn.com/terms-of-use")!
+    static let HO_TRO = URL(string: "https://bralyvn.com")!
+    static let EMAIL = "info@bralyvn.com"
+}
 
 enum CaiDat {
     static func mo(_ app: AppHost) { app.showCard(BangCaiDat(app: app)) }
@@ -386,18 +394,9 @@ final class BangCaiDat: UIView {
             // trang chọn ngôn ngữ có cảnh và phần giới thiệu mở toàn màn hình như openLights(-1) / openLights(1) của web
             muc(anh("dialog_gp-cdNgu"), Chu.T("ngonngu"), coGiaTri: true) { [weak self] in self?.app.moGioiThieu(-1) },
             muc(CaiDat.BieuTuong([(CaiDat.XEM_LAI, 0), (CaiDat.XEM_LAI_KHAC, 2)]), Chu.T("xemlai"), coGiaTri: false) { [weak self] in self?.app.moGioiThieu(1) },
-            muc(anh("dialog_gp-cdBm"), Chu.T("cd_bm"), coGiaTri: false) { [weak self] in self?.moChiTiet(Chu.T("cd_bm"), Chu.T("cd_bm2")) },
-            muc(anh("dialog_gp-cdDk"), Chu.T("cd_dk"), coGiaTri: false) { [weak self] in self?.moChiTiet(Chu.T("cd_dk"), Chu.T("cd_dk2")) },
-            muc(anh("dialog_gp-cdHt"), Chu.T("cd_ht"), coGiaTri: false) { [weak self] in
-                guard let s = self else { return }
-                s.moChiTiet(Chu.T("cd_ht"), Chu.T("cd_ht2", ["v": s.phienBan]))
-            }]))
-        // anh Khải 19/12: nhóm "Chơi thử": công tắc mở khoá tất cả màn và nút Reset (xoá hết, chơi lại như người mới)
-        var thu = [hang("mohet", Chu.T("cd_mohet"), anh("dialog_gp-cdMo")), nutXoa()]
-        #if DEBUG
-        thu.insert(nutTrinhDo(), at: 1)
-        #endif
-        noi.addArrangedSubview(nhom(Chu.T("cd_thu"), thu))
+            muc(anh("dialog_gp-cdBm"), Chu.T("cd_bm"), coGiaTri: false) { [weak self] in self?.moTrang(LienKet.BAO_MAT) },
+            muc(anh("dialog_gp-cdDk"), Chu.T("cd_dk"), coGiaTri: false) { [weak self] in self?.moTrang(LienKet.DIEU_KHOAN) },
+            muc(anh("dialog_gp-cdHt"), Chu.T("cd_ht"), coGiaTri: false) { [weak self] in self?.moHoTro() }]))
         let pb = Ui.text(13, color: UIColor(hex: "#B3C1E3"), center: true, Chu.T("cd_pb", ["v": phienBan]))
         pb.font = CaiDat.dam(13, .bold)
         let pbW = UIView(); pbW.addSubview(pb); CaiDat.ghim(pb, pbW, 0, dp(9), 0, dp(4))
@@ -431,7 +430,7 @@ final class BangCaiDat: UIView {
     /** Đọc lại trạng thái các công tắc và ngôn ngữ đang chọn. */
     func docLai() {
         for (k, v) in congTac {
-            let b = k == "mohet" ? app.progress.moHet : app.caiDat(k)
+            let b = app.caiDat(k)
             v.bat = b
             hangCT[k]?.accessibilityValue = b ? "1" : "0"
             if let h = hangCT[k] { h.accessibilityTraits = b ? [.button, .selected] : .button }
@@ -445,7 +444,7 @@ final class BangCaiDat: UIView {
         // quầng sáng sau tiêu đề: elip closest-side #7084c044 → trong suốt
         let quang = QuangElip(); v.addSubview(quang); CaiDat.ghim(quang, v)
         let dom = dp(hep ? 88 : 106)
-        let iv = UIImageView(image: app.kit.img("ddcaidat")); iv.contentMode = .scaleAspectFit; iv.isAccessibilityElement = false
+        let iv = UIImageView(image: Dom61.anhCaCon(3, 1, dai: dom)); iv.contentMode = .scaleAspectFit; iv.isAccessibilityElement = false
         v.addSubview(iv); CaiDat.co(iv, dom, dom)
         NSLayoutConstraint.activate([iv.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: dp(hep ? -1 : -4)),
                                      iv.topAnchor.constraint(equalTo: v.topAnchor, constant: dp(hep ? -17 : -24))])
@@ -551,58 +550,13 @@ final class BangCaiDat: UIView {
         h.on = { [weak self, weak ct, weak h] in
             guard let s = self, let ct = ct, let h = h else { return }
             let b = !ct.bat; ct.bat = b
-            if k == "mohet" {
-                // anh Khải 19/12: công tắc "Mở khoá tất cả màn" trong Cài đặt
-                s.app.progress.moHet = b; s.app.refreshTexts()
-            } else {
-                // thông báo: bộ điều khiển hỏi quyền iOS; quay về app thì veApp đọc lại công tắc
-                s.app.doiCaiDat(k, b)
-            }
+            // thông báo: bộ điều khiển hỏi quyền iOS; quay về app thì veApp đọc lại công tắc
+            s.app.doiCaiDat(k, b)
             if b && k == "hieu" { s.app.sfx.play("go", pan: 0, rate: 1, vol: 0.6) }
             if b && k == "rung" { s.app.haptic("medium") }
             h.accessibilityValue = b ? "1" : "0"; h.accessibilityTraits = b ? [.button, .selected] : .button
         }
         return h
-    }
-
-    #if DEBUG
-    /** Hàng "Trình độ" (chỉ bản Debug): bấm để ép nhóm lần lượt Tự chấm → Đang học → Phổ thông → Giỏi; lượt chơi kế tiếp mới theo nhóm mới. */
-    private func nutTrinhDo() -> UIView {
-        let td = app.progress.td
-        let h = CaiDat.Hang(icon: anhKit("xamon_t"), ten: "Trình độ: " + td.nhan, lech: lech, hep: hep)
-        h.on = { [weak self, weak h] in
-            td.doiEp(); h?.ten.text = "Trình độ: " + td.nhan; h?.accessibilityLabel = h?.ten.text
-            self?.app.haptic("light")
-        }
-        return h
-    }
-    #endif
-
-    /** Hàng Reset: bấm lần đầu đổi chữ thành "Bấm lần nữa để xoá hết" (chữ đỏ), bấm lần nữa thì xoá hết và chơi lại từ đầu. */
-    private func nutXoa() -> UIView {
-        let h = CaiDat.Hang(icon: anhKit("xreset_t"), ten: Chu.T("cd_xoa"), lech: lech, hep: hep)
-        var chac = false
-        h.on = { [weak self, weak h] in
-            guard let s = self, let h = h else { return }
-            if !chac {
-                chac = true; h.ten.text = Chu.T("xoa2"); h.ten.textColor = UIColor(hex: "#FF8A80"); h.accessibilityLabel = Chu.T("xoa2")
-                s.app.haptic("medium")
-                UIAccessibility.post(notification: .announcement, argument: Chu.T("xoa2"))
-            } else {
-                s.tuDau()
-            }
-        }
-        return h
-    }
-
-    /** Xoá hết tiến độ rồi chơi lại như người chơi mới từ màn 1 (Intro.tuDau của bản Android). */
-    private func tuDau() {
-        let app = self.app
-        lop?.removeFromSuperview()
-        app.showCard(nil)
-        app.progress.xoaHet()
-        app.refreshTexts()
-        app.playLevel(0)
     }
 
     /** Hàng mở bảng phụ: chữ, giá trị vàng (nếu có) và mũi tên. */
@@ -644,15 +598,34 @@ final class BangCaiDat: UIView {
         UIAccessibility.post(notification: .screenChanged, argument: the)
     }
 
-    private func moChiTiet(_ ten: String, _ noiDung: String) {
-        let t = CaiDat.tieuDe(ten, 23)
+    /** Mở trang web ngay trong app, đóng lại là về đúng bảng Cài đặt. */
+    private func moTrang(_ url: URL) {
+        guard var vc = window?.rootViewController else { return }
+        while let p = vc.presentedViewController { vc = p }
+        let trang = SFSafariViewController(url: url)
+        trang.modalPresentationStyle = .pageSheet
+        vc.present(trang, animated: true)
+    }
+
+    /** Bảng hỗ trợ: địa chỉ email và nút soạn thư; máy không gửi được thư thì mở trang của công ty. */
+    private func moHoTro() {
+        let t = CaiDat.tieuDe(Chu.T("cd_ht"), 23)
         let body = UILabel(); body.numberOfLines = 0
         let ps = NSMutableParagraphStyle(); ps.alignment = .center; ps.lineHeightMultiple = 1.18
-        body.attributedText = NSAttributedString(string: noiDung, attributes: [.font: CaiDat.dam(15, .semibold), .foregroundColor: CaiDat.XANH, .paragraphStyle: ps])
-        let nut = Ui.nut(Chu.T("hieu"), chinh: true) { [weak self] in self?.lop?.dong() }
-        let c = Ui.card(nil, [t, body, CaiDat.nutGiua(nut)])
-        c.stack.setCustomSpacing(dp(12), after: t); c.stack.setCustomSpacing(dp(20), after: body)
+        body.attributedText = NSAttributedString(string: Chu.T("cd_ht2", ["v": phienBan]), attributes: [.font: CaiDat.dam(15, .semibold), .foregroundColor: CaiDat.XANH, .paragraphStyle: ps])
+        let thu = Ui.text(17, color: CaiDat.VANG, center: true, LienKet.EMAIL)
+        let gui = Ui.nut(Chu.T("cd_mail"), chinh: true) { [weak self] in self?.soanThu() }
+        let dong = Ui.nut(Chu.T("hieu"), chinh: false) { [weak self] in self?.lop?.dong() }
+        let c = Ui.card(nil, [t, body, thu, CaiDat.nutGiua(gui), CaiDat.nutGiua(dong)])
+        c.stack.setCustomSpacing(dp(12), after: t); c.stack.setCustomSpacing(dp(10), after: body); c.stack.setCustomSpacing(dp(20), after: thu)
         phu(c)
+    }
+
+    private func soanThu() {
+        var u = URLComponents(); u.scheme = "mailto"; u.path = LienKet.EMAIL
+        u.queryItems = [URLQueryItem(name: "subject", value: "Glow Parade \(phienBan) (iOS)")]
+        guard let url = u.url else { return }
+        UIApplication.shared.open(url) { [weak self] duoc in if !duoc { self?.moTrang(LienKet.HO_TRO) } }
     }
 }
 
@@ -691,14 +664,16 @@ final class NutDong: UIControl {
         super.layoutSubviews()
         let k: CGFloat = isHighlighted ? px(2) : 0, s = min(px(24), bounds.width * 0.55)
         iv.frame = CGRect(x: (bounds.width - s) / 2, y: (bounds.height - s) / 2 + k, width: s, height: s)
+        // bóng để ở lớp, vẽ trong draw thì bị cắt vuông theo mép nút
+        layer.shadowColor = UIColor(rgb: 0x060925).cgColor; layer.shadowOpacity = isHighlighted ? 0 : 0.33; layer.shadowRadius = 2.5; layer.shadowOffset = CGSize(width: 0, height: 4)
+        layer.shadowPath = UIBezierPath(roundedRect: CGRect(x: 0, y: px(3), width: bounds.width, height: bounds.height - px(4)), cornerRadius: px(14)).cgPath
     }
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
         let nhan = isHighlighted, r: CGFloat = px(14)
         let q = CGRect(x: 0, y: nhan ? 2 : 0, width: bounds.width, height: bounds.height - px(4))
         if !nhan {
-            c.saveGState(); c.setShadow(offset: CGSize(width: 0, height: 4), blur: 5, color: UIColor(hex: "#55060925").cgColor)
-            UIColor(hex: "#171c42").setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: px(3)), cornerRadius: r).fill(); c.restoreGState()
+            UIColor(hex: "#171c42").setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: px(3)), cornerRadius: r).fill()
         } else {
             UIColor(hex: "#171c42").setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: 1), cornerRadius: r).fill()
         }

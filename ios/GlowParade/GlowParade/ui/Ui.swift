@@ -16,6 +16,8 @@ protocol AppHost: AnyObject {
     func haptic(_ style: String)
     /** Đóng mọi lớp phủ và vào chơi màn i. */
     func playLevel(_ i: Int)
+    /** Vẽ sẵn nền của màn i ở luồng nền (màn người chơi sắp bấm vào), để lúc vào không phải chờ. */
+    func nauTruoc(_ i: Int)
     /** Mở khu vườn; thap != nil khi vừa thắng màn. */
     func openGarden(thap: WinInfo?)
     /** Đặt một lớp phủ toàn màn hình lên trên màn chơi (nil để đóng). */
@@ -33,6 +35,8 @@ protocol AppHost: AnyObject {
     func moiNhac()
     /** Mở cảnh giới thiệu toàn màn hình: -1 trang chọn ngôn ngữ, 1–4 bốn trang giới thiệu. */
     func moGioiThieu(_ trang: Int)
+    /** Bảng Luật chơi mở từ khu vườn; dong: gọi mỗi khi xem thêm một thẻ mới. */
+    func moLuatVuon(_ dong: @escaping () -> Void)
 }
 
 enum Ui {
@@ -277,10 +281,11 @@ final class Nut: UIControl {
     override var isEnabled: Bool { didSet { alpha = isEnabled ? 1 : 0.5 } }
     override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(15)).cgPath }
 
-    override func draw(_ rect: CGRect) {
-        guard let c = UIGraphicsGetCurrentContext() else { return }
+    override func draw(_ rect: CGRect) { if let c = UIGraphicsGetCurrentContext() { Nut.ve(c, bounds, kieu, nhan: isHighlighted) } }
+    /** Vẽ mặt nút (dùng chung với nút dưới của khu vườn). tat: mặt xám mờ của nút không bấm được. */
+    static func ve(_ c: CGContext, _ bounds: CGRect, _ kieu: Kieu, nhan isHighlighted: Bool, tat: Bool = false) {
         let r = dp(15), go = Nut.GO
-        let gona: UIColor, mat: [UIColor], loc: [CGFloat]
+        var gona: UIColor, mat: [UIColor], loc: [CGFloat]
         var quang: (UIColor, CGFloat, CGFloat, CGFloat)? = nil   // radial ánh ở trên: màu, tâm x, rộng, cao
         switch kieu {
         case .vang, .mat:
@@ -291,6 +296,7 @@ final class Nut: UIControl {
             quang = (UIColor(hex: "#7AAF98DB"), 0.45, 0.55, 0.49)
         case .dem: gona = UIColor(16, 27, 60); mat = [UIColor(64, 85, 132), UIColor(48, 66, 111)]; loc = [0, 1]
         }
+        if tat { gona = gona.nhat(0.35); mat = mat.map { $0.nhat(0.35) }; quang = quang.map { ($0.0.nhat(0.35), $0.1, $0.2, $0.3) } }
         let len = isHighlighted ? CGFloat(1) : go
         var q = bounds; q.size.height -= go
         gona.setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: len), cornerRadius: r).fill()
@@ -306,6 +312,32 @@ final class Nut: UIControl {
         let a = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(hex: isHighlighted ? "#38241120" : "#4DFFFDE2").cgColor, UIColor(hex: isHighlighted ? "#00241120" : "#00FFFDE2").cgColor] as CFArray, locations: [0, 1])!
         c.drawLinearGradient(a, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.minY + 6), options: [])
         c.restoreGState()
+    }
+}
+
+/** Riêng phần nền của Nut, cho nút tự xếp chữ (nút dưới khu vườn, nút của bảng trang trí). */
+final class NutNen: UIView {
+    var kieu: Nut.Kieu { didSet { if kieu != oldValue { setNeedsDisplay() } } }
+    var nhan = false { didSet { if nhan != oldValue { layer.shadowOpacity = nhan ? 0 : 0.33; setNeedsDisplay() } } }
+    var tat = false { didSet { if tat != oldValue { alpha = tat ? 0.75 : 1; setNeedsDisplay() } } }
+    init(_ k: Nut.Kieu) {
+        kieu = k
+        super.init(frame: .zero)
+        isOpaque = false; backgroundColor = .clear; contentMode = .redraw; isUserInteractionEnabled = false
+        layer.shadowColor = UIColor(hex: "#05081c").cgColor; layer.shadowOpacity = 0.33; layer.shadowRadius = 4; layer.shadowOffset = CGSize(width: 0, height: 5)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(15)).cgPath }
+    override func draw(_ rect: CGRect) { if let c = UIGraphicsGetCurrentContext() { Nut.ve(c, bounds, kieu, nhan: nhan, tat: tat) } }
+}
+
+extension UIColor {
+    /** Bớt màu: s = 1 giữ nguyên, 0 thành xám (saturate của CSS). */
+    func nhat(_ s: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        let y = 0.213 * r + 0.715 * g + 0.072 * b
+        return UIColor(red: y + (r - y) * s, green: y + (g - y) * s, blue: y + (b - y) * s, alpha: a)
     }
 }
 

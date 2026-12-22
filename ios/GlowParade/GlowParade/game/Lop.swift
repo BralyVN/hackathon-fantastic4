@@ -301,13 +301,7 @@ final class Lop {
         let x = Float(p.x), y = Float(p.y)
         if on {
             if j < tDen.count { tDen[j] = 0 }
-            let q = H.count, v = V.count, k = T.diu
-            // noDen bản 21/12: màn 11–20 dùng lại bung sáng của chính bộ mình (thôi mượn bộ "Bụi đom đóm")
-            let ch = T.cham
-            no(x, y, c, ch, ph: DI.co)
-            for i in v..<V.count { V[i].a *= DI.hinh * k }
-            for i in q..<H.count { H[i].a *= DI.hat * (k < 1 ? 0.85 : 1) }
-            hinh(x, y, c, [41, 1.5 * DI.co, 0.28, 0, 0, 0, 1, 0.9 * DI.loe])
+            // bản 22/12: bật đèn không bung hạt nữa, ánh sáng do vòng lửa lượn quanh kính (domQuay) và quầng đèn lo
         } else {
             hinh(x, y, 7, [30, 0.9, 0.5, 0, 0, 0, 1, 0.5])
             phun(x, y - 0.2, 7, 9, 5, "len", 1.1, 0.55, 0.8, 3)
@@ -394,10 +388,11 @@ final class Lop {
 
     // ---------- dải đuôi (duoi + dai của web) ----------
     /** Gọi mỗi khung trước buoc. dan: số đàn, vị trí đầu đàn (ô), còn trên bàn không, màu, đang bay theo đường không.
-        Như bản Android: dải đuôi chạy cả lúc chơi (web chỉ chạy khi thắng màn). */
+        Bản 22/12: chỉ chạy khi thắng màn. */
     func duoi(_ dt: Float, _ dan: [(k: Int, p: CGPoint, song: Bool, q: Int, chay: Bool)]) {
         RB.removeAll(keepingCapacity: true); DS.removeAll(keepingCapacity: true)
-        let v = T.v
+        // bản 22/12: lúc chơi chỉ còn bụi lấp lánh từ bụng (GameView vẽ), dải đuôi và hạt rơi dọc đường chỉ có ở cảnh thắng
+        if !daThangL { TK.removeAll(keepingCapacity: true); return }
         for d in dan {
             var t = TK[d.k] ?? ([], R(0, 9))
             if !d.song { t.p.removeAll(); TK[d.k] = t; continue }
@@ -406,24 +401,12 @@ final class Lop {
             let dx = q0.map { x - $0.x } ?? 0, dy = q0.map { y - $0.y } ?? 0, l = q0 == nil ? 9 : hypot(dx, dy)
             if l > 1.4 { t.p.removeAll() }
             if l > 0.045 && (d.chay || l > 0.12) { t.L += min(l, 1); t.p.insert((x, y + 0.06, time, t.L), at: 0) }
-            let len = daThangL ? 0.28 : v.l   // bản 21/12: lúc thắng đuôi ngắn cố định .28 s
+            let len: Float = 0.28   // bản 21/12: lúc thắng đuôi ngắn cố định .28 s
             while let z = t.p.last, time - z.t > len { t.p.removeLast() }
             if t.p.count > 2 {
                 let L0 = t.p[0].L
                 let pts = t.p.map { ($0.x, $0.y, (time - $0.t) / len, -$0.L, Float(1), max(0, min(1, (L0 - $0.L - 0.1) / 0.45))) }
-                if daThangL { dai(pts, w: 0.19, m: 6, c: MAU0[max(0, min(5, d.q))], a: 0.83, thon: 0.82) }   // dai(P,.19,6,c,.83,.82)
-                else { dai(pts, w: v.w * 1.22, m: v.m, c: MAU0[max(0, min(5, d.q))], a: 1.3) }
-            }
-            // hạt rơi dọc đường bay
-            for (i, r) in v.r.enumerated() where d.chay && !daThangL {   // lúc thắng tắt hạt rơi dọc đuôi
-                let id = d.k * 8 + i
-                if id >= tichRoi.count { continue }
-                tichRoi[id] += dt * r.hz * (daThangL ? 0.5 : 1) * soft
-                while tichRoi[id] > 1 {
-                    tichRoi[id] -= 1
-                    let g = rnd < 0.5 && t.p.count > 2 ? (t.p[2].x, t.p[2].y) : (x + R(-0.22, 0.22), y + R(-0.12, 0.18))
-                    them(g.0 + R(-0.14, 0.14), g.1 + R(-0.14, 0.14), r.k, mau(r.m, d.q), vx: R(-0.3, 0.3) - dx * 2, vy: R(-0.3, 0.2) - dy * 2, s: r.s, l: 0.8)
-                }
+                dai(pts, w: 0.19, m: 6, c: MAU0[max(0, min(5, d.q))], a: 0.83, thon: 0.82)   // dai(P,.19,6,c,.83,.82)
             }
             TK[d.k] = t
         }

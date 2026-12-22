@@ -1,11 +1,11 @@
-// Phần vẽ của khu vườn lớn (chuyển từ ui/GardenView.kt: veNen, veNha, veDen, veTrangTri, veMon, veNut), viết lại bằng UIKit / CALayer.
-// Mỗi khu (20 màn) là một GardenKhu nằm trong dải cuộn 100 màn (khu 1 dưới cùng). Toạ độ vườn tính bằng ô: rộng 10, cao 28,5;
-// vu điểm một ô. Không vẽ lại cả màn hình mỗi khung: ảnh lớn là CALayer tĩnh, chỉ những gì đang chuyển động mới đổi.
-// Ánh sáng: vườn đêm, rồi vườn ngày lộ ra qua mặt nạ tròn mờ ở mỗi chỗ có đèn (giống "vườn đêm + vườn ngày" của bản web);
+// Phần vẽ của khu vườn (chuyển từ ui/GardenView.kt: veNen, veNha, veDen, veTrangTri, veMon, veNut), viết lại bằng UIKit / CALayer.
+// Bản 22/12: mỗi khu (20 màn) là một trang riêng, chỉ trang đang mở mới hiện; đổi khu thì hai trang trượt ngang. Toạ độ vườn tính bằng ô:
+// rộng 10, cao 23,8; vu điểm một ô. Không vẽ lại cả màn hình mỗi khung: ảnh lớn là CALayer tĩnh, chỉ những gì đang chuyển động mới đổi.
+// Ánh sáng: vườn đêm, rồi lớp ánh đèn cộng kiểu screen (.44) qua mặt nạ tròn mờ ở mỗi chỗ có đèn;
 // lớp nền này được đệm thành ảnh (shouldRasterize) nên cuộn không phải ghép lại.
 import UIKit
 
-/** Một khu vườn trong dải cuộn: nền đêm/ngày, nhà, món trang trí, đèn và ô số của 20 màn. */
+/** Một khu vườn: nền đêm và ánh đèn, nhà, món trang trí, đèn và ô số của 20 màn. */
 final class GardenKhu: UIView {
     unowned let s: GardenScreen
     let p: Int
@@ -16,45 +16,40 @@ final class GardenKhu: UIView {
     private let demL = CALayer()
     private let ngayL = CALayer()
     private let matNaL = CALayer()
-    private let mauL = CALayer()
-    private let moL = CAGradientLayer()
     /** Mọi thứ vẽ theo ô vườn nằm trong veV: toạ độ trong khung = ô × vu. */
     let veV = UIView()
     private let nhaV = UIView()
     private let doV = UIView()
     private let denV = UIView()
-    /** Đàn lượn quanh các đèn đã thắng: trên đèn, dưới ô số (veDanVuon của web; ô số của web là phần tử trang, nằm trên canvas). */
-    private let danV = UIView()
     /** Ô số và hàng sao của mọi đèn. */
     private let soVV = UIView()
     /** Hạt sáng (tia) của khu này. */
     let tiaL = CALayer()
     private(set) var dens = [Int: GardenDen]()
     private(set) var oV = [GardenO]()
-    private var sangDen = [Int: (CALayer, CALayer?)]()
+    private var sangDen = [Int: CALayer]()
     private var sangGoc = [CALayer]()
     private var nhaSangL: CALayer?
+    /** Số đo lúc dựng trang; nil: chưa dựng (khu chưa mở lần nào ở cỡ màn này). */
+    private(set) var khungXep: GardenArt.Khung?
+    var daXep: Bool { khungXep != nil }
 
     init(_ s: GardenScreen, _ p: Int) {
         self.s = s; self.p = p
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         backgroundColor = .clear
+        isHidden = true
         layer.addSublayer(nenL)
-        nenL.addSublayer(demL); nenL.addSublayer(ngayL); nenL.addSublayer(mauL)
-        ngayL.mask = matNaL
+        nenL.addSublayer(demL); nenL.addSublayer(ngayL)
+        ngayL.mask = matNaL; ngayL.opacity = 0.44; ngayL.compositingFilter = "screenBlendMode"
         // lớp nền đứng yên phần lớn thời gian: đệm thành ảnh để lúc cuộn chỉ việc dời đi
         nenL.shouldRasterize = true
         nenL.rasterizationScale = Net.sc
-        nenL.backgroundColor = UIColor(11, 20, 32).cgColor
-        if p > 0 {
-            // đáy khu này mờ dần 72 dp để lộ trời của khu bên dưới (mask-image của bản web)
-            moL.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-            nenL.mask = moL
-        }
-        for v in [veV, nhaV, doV, denV, danV, soVV] { v.isUserInteractionEnabled = false; v.backgroundColor = .clear }
+        nenL.backgroundColor = UIColor(hex: GardenArt.TROI[p % 5]).cgColor
+        for v in [veV, nhaV, doV, denV, soVV] { v.isUserInteractionEnabled = false; v.backgroundColor = .clear }
         addSubview(veV)
-        veV.addSubview(nhaV); veV.addSubview(doV); veV.addSubview(denV); veV.addSubview(danV); veV.addSubview(soVV)
+        veV.addSubview(nhaV); veV.addSubview(doV); veV.addSubview(denV); veV.addSubview(soVV)
         veV.layer.addSublayer(tiaL)
         veV.layer.insertSublayer(hangL, above: denV.layer)
         hangL.isHidden = true
@@ -71,23 +66,23 @@ final class GardenKhu: UIView {
         l.frame = khung(x - r, y - r * ky, x + r, y + r * ky)
     }
 
+    /** Khu chưa dựng ở cỡ màn này thì dựng. */
+    func xepNeuCan() { if khungXep != s.khungNen { xep() } else { napNen() } }
+    /** Cỡ màn đã đổi: bỏ đánh dấu, lần mở tới dựng lại. */
+    func boXep() { khungXep = nil }
+
     /** Dựng lại toàn bộ khu theo cỡ màn hình hiện tại. */
     func xep() {
-        let vu = s.vu
-        let W = V.w * vu, H = V.h * vu
-        frame = CGRect(x: 0, y: s.tren(p), width: s.bounds.width, height: H)
-        let r = CGRect(x: s.vox, y: 0, width: W, height: H)
+        let k = s.khungNen, vu = k.vu
+        khungXep = k
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        nenL.frame = r
-        for l in [demL, ngayL, mauL] { l.frame = nenL.bounds }
-        matNaL.frame = ngayL.bounds
-        if p > 0 {
-            moL.frame = nenL.bounds
-            let mo = dp(72)
-            moL.locations = [0, NSNumber(value: Double(max(0, (H - mo) / H))), 1]
-        }
+        frame = CGRect(x: 0, y: 0, width: k.W, height: k.vH)
+        let r = CGRect(x: k.vox, y: k.voy, width: V.w * vu, height: V.h * vu)
+        nenL.frame = bounds
+        for l in [demL, ngayL] { l.frame = nenL.bounds }
+        matNaL.frame = r
         veV.frame = r
-        for v in [nhaV, doV, denV, danV, soVV] { v.frame = veV.bounds }
+        for v in [nhaV, doV, denV, soVV] { v.frame = veV.bounds }
         tiaL.frame = veV.bounds
         hangL.frame = veV.bounds
         CATransaction.commit()
@@ -99,64 +94,56 @@ final class GardenKhu: UIView {
     }
 
     private func napNen() {
-        if let d = art.nenDem(p) { demL.contents = d.cgImage }
-        if let n = art.nenNgay(p) { ngayL.contents = n.cgImage; return }
-        art.nap(p) { [weak self] d, n in
-            guard let self = self else { return }
+        guard let k = khungXep else { return }
+        func dat(_ d: CGImage, _ n: CGImage) {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            self.demL.contents = d?.cgImage
-            self.ngayL.contents = n?.cgImage
+            demL.contents = d; ngayL.contents = n
             CATransaction.commit()
         }
+        if let n = art.nen(p, k) { dat(n.dem, n.ngay); return }
+        demL.contents = nil; ngayL.contents = nil
+        art.nap(p, k) { [weak self] d, n in
+            guard let self = self, self.khungXep == k else { return }
+            dat(d, n)
+        }
     }
+    /** Trang vừa khuất: thả ảnh nền lớn (GardenArt chỉ giữ nền của khu đang mở và khu kề). */
+    func thaNen() { demL.contents = nil; ngayL.contents = nil }
 
-    // ---------- ánh sáng ----------
-    /** Một chỗ sáng: vườn ngày lộ qua mặt nạ tròn (x, y, bán kính R, dẹt dọc ky), độ sáng a, ánh màu col. */
+    // ---------- ánh sáng (ghepVuon của web 22/12) ----------
+    /** Một chỗ sáng: lớp ánh đèn lộ qua mặt nạ tròn (x, y, bán kính R, dẹt dọc ky), độ sáng a. */
     @discardableResult
-    private func sang(_ x: CGFloat, _ y: CGFloat, _ R: CGFloat, _ a: CGFloat, ky: CGFloat = 1, col: UIColor? = nil) -> (CALayer, CALayer?) {
+    private func sang(_ x: CGFloat, _ y: CGFloat, _ R: CGFloat, _ a: CGFloat, ky: CGFloat = 1) -> CALayer {
         let m = CALayer()
         tron(m, art.matNa, x, y, R, ky: ky)
         m.opacity = Float(min(1, max(0, a)))
         matNaL.addSublayer(m)
-        var c: CALayer? = nil
-        if let col = col {
-            let l = CALayer()
-            tron(l, art.warmMau(col), x, y, R * 0.9, ky: ky)
-            l.opacity = Float(min(1, max(0, a)) * 0.32)
-            mauL.addSublayer(l)
-            c = l
-        }
-        return (m, c)
+        return m
     }
+    private static func den(_ e: CGFloat) -> (R: CGFloat, a: CGFloat) { (0.46 + 0.84 * e, 0.71 * min(1, e * 1.6)) }
 
     /** Dựng lại mọi chỗ sáng của khu (đổi khi có đèn mới, món mới, góc sáng trọn). */
     func veSang() {
+        guard daXep else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         matNaL.sublayers?.forEach { $0.removeFromSuperlayer() }
-        mauL.sublayers?.forEach { $0.removeFromSuperlayer() }
         sangDen.removeAll(); sangGoc.removeAll()
         let pr = s.pr
-        let NX = V.nha.x, NY = V.nha.y + 0.30
-        sang(NX, NY - 0.2, 2.5, 0.6, col: UIColor(255, 190, 110))
+        sang(V.nha.x, V.nha.y + 0.10, 2.5, 0.6)
         for i in s.manV(p) where pr.stars(i) > 0 {
-            let c = s.choDen(i)
-            let e = s.denMo(i)?.s ?? 1
-            let col = GardenArt.mix(GardenArt.GLIT[art.mauDen(i)], UIColor(255, 214, 150), 0.55)
-            sangDen[i] = sang(c.x, c.y - 0.35, 0.6 + 1.75 * e, 0.90 * min(1, e * 1.6), col: col)
+            let c = s.choDen(i), q = GardenKhu.den(s.denMo(i)?.s ?? 1)
+            sangDen[i] = sang(c.x, c.y - 0.35, q.R, q.a)
         }
-        for k in 0..<4 {
-            let so = s.trongGoc(p * 4 + k)
-            sangGoc.append(sang(5, V.choJ(k * 5).y - 1.75, 5.8, 0.56 * so, ky: 0.46).0)
-        }
+        for k in 0..<4 { sangGoc.append(sang(5, V.choJ(k * 5).y - 1.75, 4.9, 0.22 * s.trongGoc(p * 4 + k), ky: 0.35)) }
         for j in 0..<12 {
             let o = p * 12 + j
             guard let k = pr.monO(o), (s.vNo[o] ?? 0) >= 0 else { continue }
             let q = V.oDat[j]
-            sang(q.x, q.y - 0.35, 1.5 * (GardenKhu.SANG_TO.contains(k) ? 1.25 : 1), 0.62, ky: 0.86)
+            sang(q.x, q.y - 0.35, 1.06 * (GardenKhu.SANG_TO.contains(k) ? 1.25 : 1), 0.42, ky: 0.77)
         }
-        if s.soXongV(p) == s.VM {
-            // cả khu sáng trọn: vườn ngày phủ khắp (62%)
-            let l = CALayer(); l.backgroundColor = UIColor.white.cgColor; l.frame = matNaL.bounds; l.opacity = 0.62
+        if s.soXongV(p) == s.VM, let k = khungXep {
+            // cả khu sáng trọn: ánh đèn phủ nhẹ khắp trang (13%)
+            let l = CALayer(); l.backgroundColor = UIColor.white.cgColor; l.frame = CGRect(x: -k.vox, y: -k.voy, width: k.W, height: k.vH); l.opacity = 0.13
             matNaL.addSublayer(l)
         }
         nhaSangL?.opacity = Float(0.40 + 0.6 * CGFloat(s.soXongV(p)) / CGFloat(s.VM))
@@ -168,26 +155,18 @@ final class GardenKhu: UIView {
 
     /** Cập nhật chỗ sáng của đèn màn i đang diễn cảnh sáng lên (e: 0..1). */
     func capNhatSangDen(_ i: Int, _ e: CGFloat) {
+        guard daXep, s.pr.stars(i) > 0 else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        if sangDen[i] == nil, s.pr.stars(i) > 0 {
-            let col = GardenArt.mix(GardenArt.GLIT[art.mauDen(i)], UIColor(255, 214, 150), 0.55)
-            let c = s.choDen(i)
-            sangDen[i] = sang(c.x, c.y - 0.35, 0.6, 0, col: col)
-        }
-        if let (m, col) = sangDen[i] {
-            let c = s.choDen(i)
-            let R = 0.6 + 1.75 * e, a = 0.90 * min(1, e * 1.6)
-            tron(m, art.matNa, c.x, c.y - 0.35, R)
-            m.opacity = Float(a)
-            if let col = col { col.frame = khung(c.x - R * 0.9, c.y - 0.35 - R * 0.9, c.x + R * 0.9, c.y - 0.35 + R * 0.9); col.opacity = Float(a * 0.32) }
-        }
+        let c = s.choDen(i), q = GardenKhu.den(e)
+        if let m = sangDen[i] { tron(m, art.matNa, c.x, c.y - 0.35, q.R); m.opacity = Float(q.a) }
+        else { sangDen[i] = sang(c.x, c.y - 0.35, q.R, q.a) }
         CATransaction.commit()
     }
     /** Cập nhật độ sáng góc k (0..3 trong khu) lúc vừa sáng trọn. */
     func capNhatSangGoc(_ k: Int, _ so: CGFloat) {
         guard k >= 0, k < sangGoc.count else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        sangGoc[k].opacity = Float(0.56 * so)
+        sangGoc[k].opacity = Float(0.22 * so)
         CATransaction.commit()
     }
 
@@ -305,87 +284,8 @@ final class GardenKhu: UIView {
             dens[i] = d
             d.xep()
         }
-        dungDan(lai: true)
     }
-    func capNhatDen() { for d in dens.values { d.capNhat() }; dungDan() }
-
-    // ---------- đàn quanh đèn (veDanVuon của web) ----------
-    /** Một con trong đàn quanh đèn: k = 0 là đầu đàn (quầng + thân), còn lại là chấm sáng có lõi trắng. */
-    private final class Con {
-        let s: Int, k: Int, c: Int, p: CGFloat, v: CGFloat
-        let L = CALayer()
-        let Q: CALayer?
-        init(_ s: Int, _ k: Int, _ c: Int, _ p: CGFloat, _ v: CGFloat, dau: Bool) {
-            self.s = s; self.k = k; self.c = c; self.p = p; self.v = v; Q = dau ? CALayer() : nil
-        }
-    }
-    private var dan = [Int: [Con]]()
-    /** Dựng đàn cho các đèn đã thắng (thêm đèn mới thắng, bỏ đèn không còn sao). */
-    private func dungDan(lai: Bool = false) {
-        if lai { danV.layer.sublayers?.forEach { $0.removeFromSuperlayer() }; dan.removeAll() }
-        let vu = s.vu
-        for i in s.manV(p) {
-            let co = s.pr.stars(i) > 0
-            if !co { if let ds = dan.removeValue(forKey: i) { for d in ds { d.L.removeFromSuperlayer(); d.Q?.removeFromSuperlayer() } }; continue }
-            if dan[i] != nil { continue }
-            var ds = [Con]()
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            for (si, c) in art.mauMan(i).enumerated() {
-                for k in 0..<3 {
-                    let p = CGFloat(i) * 1.7 + CGFloat(si) * 2.1 + CGFloat(k) * 2.094
-                    let v = (0.55 + 0.16 * CGFloat((k * 7 + si * 3 + i) % 5) / 2) * (si % 2 == 1 ? -1 : 1)
-                    let d = Con(si, k, c, p, v, dau: k == 0)
-                    if let q = d.Q {
-                        q.contents = art.dot[c % art.dot.count]; q.compositingFilter = "plusL"
-                        q.bounds = CGRect(x: 0, y: 0, width: 0.68 * vu, height: 0.68 * vu)
-                        d.L.contents = art.dau(c)
-                        // dd*: 210 × 204 điểm ảnh, vẽ với tỉ lệ 1,92; veDau cỡ 0,40 → 0,0109·0,40 ô mỗi đơn vị
-                        d.L.bounds = CGRect(x: 0, y: 0, width: 210 / 1.92 * 0.00436 * vu, height: 204 / 1.92 * 0.00436 * vu)
-                        danV.layer.addSublayer(q)
-                    } else {
-                        d.L.contents = art.cham(c % art.dot.count); d.L.compositingFilter = "plusL"
-                        d.L.bounds = CGRect(x: 0, y: 0, width: 0.38 * vu, height: 0.38 * vu)
-                    }
-                    d.L.isHidden = true; d.Q?.isHidden = true
-                    danV.layer.addSublayer(d.L)
-                    ds.append(d)
-                }
-            }
-            CATransaction.commit()
-            dan[i] = ds
-        }
-    }
-    /** Mỗi khung: đàn lượn quanh đèn; đèn vừa thắng thì đàn bay từ cửa nhà tới theo đường cong, toé tia. Chỉ tính đèn trong khoảng y0…y1 (ô) đang thấy. */
-    func buocDan(_ t: CGFloat, _ y0: CGFloat, _ y1: CGFloat) {
-        if dan.isEmpty { return }
-        let vu = s.vu, hx = V.nha.x, hy = V.nha.y + 0.30 - 0.6
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (i, ds) in dan {
-            let q = s.choDen(i), x = q.x, cy = q.y - 0.5
-            let an = s.denMo(i).flatMap { $0.moi ? $0 : nil }
-            if an == nil && (cy < y0 - 1.6 || cy > y1 + 1.6) { continue }
-            for d in ds {
-                let w = calm ? d.p : t * d.v + d.p
-                var X = x + cos(w) * (0.78 + 0.10 * sin(t * 0.9 + d.p)), Y = cy + sin(w) * 0.70 + 0.05 * sin(t * 2.3 + d.p * 3)
-                if let an = an {
-                    let u = ((an.t - CGFloat(d.s * 3 + d.k) * 0.035) / 0.95).clamped(0, 1)
-                    if u <= 0 { d.L.isHidden = true; d.Q?.isHidden = true; continue }
-                    let e = u * u * (3 - 2 * u), n = 1 - e
-                    let gx = (hx + x) / 2 + (x < hx ? -1 : 1) * (0.9 + 0.2 * CGFloat(d.k)), gy = (hy + q.y) / 2 - 0.4
-                    X = n * n * hx + 2 * n * e * gx + e * e * X + cos(t * 9 + d.p) * 0.12 * n
-                    Y = n * n * hy + 2 * n * e * gy + e * e * Y + sin(t * 8 + d.p) * 0.12 * n
-                    if u < 1 && CGFloat.random(in: 0...1) < 0.35 { s.tiaMot(p, X, Y, d.c) }
-                }
-                let b = 0.75 + 0.25 * sin(t * 3 + d.p * 2)
-                d.L.isHidden = false
-                d.L.position = CGPoint(x: X * vu, y: Y * vu)
-                if let g = d.Q {
-                    g.isHidden = false; g.position = CGPoint(x: X * vu, y: (Y + 0.05) * vu); g.opacity = Float(0.6 * b)
-                } else { d.L.opacity = Float(b) }
-            }
-        }
-        CATransaction.commit()
-    }
+    func capNhatDen() { for d in dens.values { d.capNhat() } }
 
     // ---------- ánh chạy qua hàng vừa sáng trọn (gardenRowLight 21/12, thay chùm nổ trongGocVe của lớp LOP) ----------
     private let hangL = CALayer()
@@ -422,8 +322,42 @@ final class GardenKhu: UIView {
         }
     }
 
+    // ---------- cả khu sáng trọn: vệt vàng chạy từ hàng trên xuống (paintGardenFinish 22/12) ----------
+    private let quetL = CALayer()
+    private var quet = [[CALayer]]()
+    /** t: giây kể từ lúc vệt bắt đầu; ngoài 0…1,65 thì cất. */
+    func buocQuet(_ t: CGFloat) {
+        if t < 0 || t > 1.65 || calm {
+            if !quet.isEmpty { quet.forEach { $0.forEach { $0.removeFromSuperlayer() } }; quet.removeAll(); quetL.removeFromSuperlayer() }
+            return
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if quet.isEmpty {
+            quetL.frame = veV.bounds; veV.layer.insertSublayer(quetL, above: denV.layer)
+            for _ in 0..<s.VM {
+                let b = [CALayer(), CALayer(), CALayer(), CALayer()]
+                b[0].contents = art.sang("#ffc75a"); b[1].contents = art.sang("#ffbd3a"); b[2].contents = art.loe("#ffce63"); b[3].contents = art.loe("#fffce1")
+                b[0].compositingFilter = "plusL"; b[1].compositingFilter = "plusL"
+                for l in b { l.isHidden = true; quetL.addSublayer(l) }
+                quet.append(b)
+            }
+        }
+        let vu = s.vu
+        for (j, b) in quet.enumerated() {
+            let q = s.choDen(p * s.VM + j), u = (t - CGFloat(3 - j / 5) * 0.25 - (q.x - 1.5) * 0.054) / 0.50
+            if u <= 0 || u >= 1 { b.forEach { $0.isHidden = true }; continue }
+            let f = pow(sin(.pi * u), 2), X = q.x + 0.85 * (u - 0.5), Y = q.y - 1.04 - 0.08 * f
+            func dat(_ l: CALayer, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ a: CGFloat) {
+                l.isHidden = r <= 0; l.frame = CGRect(x: (x - r) * vu, y: (y - r) * vu, width: 2 * r * vu, height: 2 * r * vu); l.opacity = Float(min(1, a))
+            }
+            dat(b[0], q.x, q.y - 0.5, 0.91, 0.49 * f); dat(b[1], X, Y, 0.4, 0.92 * f)
+            dat(b[2], X, Y, 1.5 * 0.19 * f, 1); dat(b[3], X, Y, 1.5 * 0.13 * f, 1)
+        }
+    }
+
     /** Toạ độ (trong veV) của ô số màn i. */
-    func diemSo(_ i: Int) -> CGPoint { let c = V.choJ(i % s.VM); return CGPoint(x: c.x * s.vu, y: (c.y + 0.02) * s.vu) }
+    func diemSo(_ i: Int) -> CGPoint { let c = V.choJ(i % s.VM); return CGPoint(x: c.x * s.vu, y: c.y * s.vu) }
 
     // ---------- ô đất, món trang trí ----------
     private func dungO() {
@@ -444,9 +378,9 @@ final class GardenKhu: UIView {
     }
 }
 
-/** Đèn của một màn: huy hiệu tròn, đèn lồng (tắt / sáng) đứng giữa huy hiệu, ngọn lửa (quầng, lõi, ánh), ánh vàng khi tới lượt, ô số và hàng sao.
-    Bản 21/12: đèn đứng giữa huy hiệu, cao 1,08·to theo bản web (huy hiệu iOS .56·to thay .68·to nên đèn co theo cùng tỉ lệ),
-    màn tới lượt chỉ còn ánh vàng dịu (bỏ hai vòng lan), đèn vừa thắng loé sáng sau kính, lửa sáng mới (gardenFlame), tia sao hai bên (gardenFanfare). */
+/** Đèn của một màn (veDenVuon 22/12): huy hiệu tròn màu của khu, đèn lồng đứng giữa (tắt / thắp), quầng màu, ánh đổ dọc trụ, ô số và hàng sao.
+    Màn tới lượt: kính đèn sáng lên, vành vàng thở và một tia chạy quanh viền. Đèn chưa thắp thỉnh thoảng loé ở kính.
+    Đèn vừa thắng: đom đóm mang lửa tới, loé sau kính, đốm lửa lượn một vòng, tia sao hai bên. */
 final class GardenDen: UIView {
     unowned let s: GardenScreen
     let i: Int
@@ -454,22 +388,24 @@ final class GardenDen: UIView {
     let huyV = UIView()
     private let bongL = CAShapeLayer()
     private let vongV = GardenVong()
-    /** Ánh vàng dịu của màn tới lượt (shine + glint). */
+    /** Dấu màn tới lượt (gardenCurrent8). */
     private let nhayL = CALayer()
     /** Loé sáng sau kính lúc đèn bật (gardenFlash). */
     private let loeL = CALayer()
     private let tatV = UIImageView()
     private let sangV = UIImageView()
-    /** Ngọn lửa của đèn đã sáng (gardenFlame): độ đục = năng lượng; các lớp con tự nhịp bằng CAAnimation. */
-    private let quangL = CALayer()
-    private let haloW = CALayer(), haloL = CALayer()
-    private let loiW = CALayer(), loiL = CALayer()
-    private let anhW = CALayer(), anhL = CALayer()
-    private let anhLua = CALayer()
-    private let nhayMat = CALayer()
+    /** Ánh sáng đổ dọc trụ đèn (postLight8). */
+    private let truL = CALayer()
+    /** Quầng màu của đèn đã thắp (gardenFlame): độ đục = năng lượng, lớp con tự nhịp bằng CAAnimation. */
+    private let quangL = CALayer(), haloW = CALayer(), haloL = CALayer()
+    /** Tia loé trên kính đèn chưa thắp (glassStar8). */
+    private let kinhL = CALayer()
     /** Tia sao hai bên đèn lúc vừa thắng (gardenFanfare): 6 bộ (quầng, sao to, sao nhỏ, chấm). */
     private let phaoL = CALayer()
     private var phao = [[CALayer]]()
+    /** Đốm lửa lượn quanh đèn vừa thắp và đom đóm mang lửa tới: chỉ có lúc diễn. */
+    private var quayV: GardenQuay?
+    private var truyen: (CALayer, CALayer)?
     let soV = GardenSo()
     private var sv: CGFloat = -1
     private var dangToi = false
@@ -485,61 +421,24 @@ final class GardenDen: UIView {
         huyV.layer.addSublayer(bongL)
         huyV.addSubview(vongV)
         huyV.layer.addSublayer(nhayL)
+        haloW.addSublayer(haloL); quangL.addSublayer(haloW)
+        for l in [haloL, loeL] { l.compositingFilter = "plusL" }
+        layer.addSublayer(loeL); layer.addSublayer(quangL)
         addSubview(tatV); addSubview(sangV)
-        haloW.addSublayer(haloL); loiW.addSublayer(loiL); anhW.addSublayer(anhL)
-        for l in [haloW, loiW, anhW, anhLua, nhayMat] { quangL.addSublayer(l) }
-        for l in [haloL, loiL, anhL, anhLua, nhayMat, loeL] { l.compositingFilter = "plusL" }
-        layer.addSublayer(quangL)
-        layer.addSublayer(phaoL)
-        // hoa nằm trên huy hiệu, dưới đèn; loé sáng nằm sau kính đèn; ô số do khu giữ (soVV) để nằm trên đàn
-        layer.insertSublayer(hoaL, above: huyV.layer)
-        layer.insertSublayer(loeL, above: hoaL)
-        loeL.opacity = 0
+        layer.addSublayer(truL); layer.addSublayer(kinhL); layer.addSublayer(phaoL)
+        loeL.opacity = 0; truL.opacity = 0; kinhL.opacity = 0
         tatV.contentMode = .scaleToFill; sangV.contentMode = .scaleToFill
     }
     required init?(coder: NSCoder) { fatalError() }
 
     private var dinh: Bool { s.app.levels[i].dinh }
     private var to: CGFloat { dinh ? 1.16 : 1 }
-
-    // ---------- 4 bông hoa quanh đèn 3 sao (HV của web 21/12: đối xứng hai bên đèn; dx, dy, cỡ) ----------
-    static let HVZ: [(CGFloat, CGFloat, CGFloat)] = [(-0.53, -0.12, 0.27), (0.53, -0.12, 0.27), (-0.34, 0.045, 0.30), (0.34, 0.045, 0.30)]
-    private let hoaL = CALayer()
-    private var hoaB = [CALayer]()
-    private func dungHoa() {
-        hoaB.forEach { $0.removeFromSuperlayer() }; hoaB.removeAll()
-        guard s.pr.stars(i) >= 3 else { return }
-        let vu = s.vu, q = s.choDen(i), mau = s.art.mauMan(i)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (k, h) in GardenDen.HVZ.enumerated() {
-            let l = CALayer(); l.contents = s.art.hoa(mau[k % mau.count])
-            l.position = CGPoint(x: (q.x + h.0) * vu, y: (q.y + h.1) * vu); l.bounds = .zero
-            if !calm {   // đung đưa: sin(1,1t + k + i)·0,05 rad
-                let T = 2 * Double.pi / 1.1, n = 24
-                let a = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-                a.values = (0...n).map { 0.05 * sin(2 * .pi * Double($0) / Double(n)) }
-                a.duration = T; a.repeatCount = .infinity; a.isRemovedOnCompletion = false
-                a.timeOffset = (Double(k + i) / 1.1).truncatingRemainder(dividingBy: T)
-                l.add(a, forKey: "dua")
-            }
-            hoaL.addSublayer(l); hoaB.append(l)
-        }
-        CATransaction.commit()
-    }
-    /** Cỡ hoa: đang diễn cảnh lên đèn có hoa thì nở lần lượt từ giây 1,15, mỗi bông chậm 0,12 s, nở trong 0,45 s. */
-    func capNhatHoa() {
-        if (s.pr.stars(i) >= 3) != !hoaB.isEmpty { dungHoa() }
-        if hoaB.isEmpty { return }
-        let vu = s.vu, an = s.denMo(i)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (k, l) in hoaB.enumerated() {
-            let o: CGFloat = (an?.hoa ?? false) ? ((an!.t - 1.15 - CGFloat(k) * 0.12) / 0.45).clamped(0, 1) : 1
-            let q = GardenDen.HVZ[k].2 * (0.2 + 0.8 * GardenArt.ease(o)) * vu
-            l.isHidden = o <= 0
-            l.bounds = CGRect(x: 0, y: 0, width: q, height: q)
-        }
-        CATransaction.commit()
-    }
+    /** Bán kính huy hiệu (ô). */
+    private var hr: CGFloat { 0.68 + (to - 1) * 0.39 }
+    /** Tâm huy hiệu (ô). */
+    private var tam: CGPoint { let q = s.choDen(i); return CGPoint(x: q.x, y: q.y - 0.5) }
+    private var thang: Bool { s.pr.stars(i) > 0 }
+    private func caoDen(_ thang: Bool) -> CGFloat { (thang ? 1.02 : 1.08) * to }
 
     /** Khung vuông tâm (x, y) bán kính r ô. */
     private func vuong(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGRect { let vu = s.vu; return CGRect(x: (x - r) * vu, y: (y - r) * vu, width: 2 * r * vu, height: 2 * r * vu) }
@@ -548,154 +447,167 @@ final class GardenDen: UIView {
         guard let sup = superview else { return }
         frame = sup.bounds
         huyV.frame = bounds
-        hoaL.frame = bounds
-        quangL.frame = bounds
-        phaoL.frame = bounds
-        let vu = s.vu, art = s.art
-        let cp = art.V.choJ(i % s.VM)
-        let x = cp.x, y = cp.y - 0.6
-        let to = self.to
-        let hr = 0.56 * to, hy = y - 0.5
+        for l in [quangL, phaoL] { l.frame = bounds }
+        let vu = s.vu, art = s.art, q = tam, hr = self.hr
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let rb = hr * 1.04
-        bongL.path = UIBezierPath(ovalIn: CGRect(x: (x - rb) * vu, y: (hy + 0.08 - rb) * vu, width: 2 * rb * vu, height: 2 * rb * vu)).cgPath
-        bongL.fillColor = UIColor(6, 10, 24).cgColor
-        bongL.opacity = 0.35
-        vongV.frame = CGRect(x: (x - hr) * vu - 2, y: (hy - hr) * vu - 2, width: 2 * hr * vu + 4, height: 2 * hr * vu + 4)
-        vongV.vu = vu
-        nhayL.frame = CGRect(x: x * vu, y: hy * vu, width: 0, height: 0)
-        // đèn đứng giữa huy hiệu: chân ở hy + H/2 (cao 1,08·to theo huy hiệu .68·to của web → .89·to với huy hiệu .56·to của iOS)
-        let k = "den\(COL[c % COL.count])0"
-        let ratio = art.kit.ratio(k), ax = art.kit.anchorX(k)
-        let H = 1.08 * to * 0.56 / 0.68, fy = hy + H * 0.5, w = H * ratio
-        let r = CGRect(x: (x - w * ax) * vu, y: (fy - H) * vu, width: w * vu, height: H * vu)
-        tatV.frame = r; sangV.frame = r
-        // loé sau kính: shine bán kính 1,16·to màu #ffbf51
-        loeL.contents = art.sang("#ffbf51"); loeL.frame = vuong(x, hy, 1.16 * to)
-        // ngọn lửa tâm (x, hy), mọi cỡ nhân to; khung đặt ở cỡ giữa nhịp, nhịp co giãn bằng transform
-        for (w, R) in [(haloW, 0.94), (loiW, 0.236), (anhW, 0.39)] as [(CALayer, CGFloat)] {
-            w.bounds = CGRect(x: 0, y: 0, width: 2 * R * to * vu, height: 2 * R * to * vu)
-            w.position = CGPoint(x: x * vu, y: hy * vu); w.transform = CATransform3DIdentity
-        }
+        let rb = hr * 1.06
+        bongL.path = UIBezierPath(ovalIn: CGRect(x: (q.x - rb) * vu, y: (q.y + 0.10 - rb) * vu, width: 2 * rb * vu, height: 2 * rb * vu)).cgPath
+        bongL.fillColor = UIColor(hex: "#060A18").cgColor
+        bongL.opacity = 0.45
+        vongV.frame = CGRect(x: (q.x - hr) * vu - 4, y: (q.y - hr) * vu - 4, width: 2 * hr * vu + 8, height: 2 * hr * vu + 8)
+        vongV.vu = vu; vongV.khu = i / s.VM
+        nhayL.frame = CGRect(x: q.x * vu, y: q.y * vu, width: 0, height: 0)
+        loeL.contents = art.sang("#ffbf51"); loeL.frame = vuong(q.x, q.y, 1.16 * to)
+        // quầng: khung đặt ở cỡ lớn nhất của nhịp, nhịp co giãn bằng transform
+        let R = GardenDen.RQ * to
+        haloW.bounds = CGRect(x: 0, y: 0, width: 2 * R * vu, height: 2 * R * vu)
+        haloW.position = CGPoint(x: q.x * vu, y: q.y * vu); haloW.transform = CATransform3DIdentity
         haloL.contents = art.halo[c]; haloL.frame = haloW.bounds
-        loiL.contents = art.loi; loiL.frame = loiW.bounds
-        anhL.contents = art.sang("#ffda73"); anhL.frame = anhW.bounds
-        anhLua.contents = art.sang("#ffda73"); anhLua.frame = vuong(x, hy, 0.49 * to); anhLua.opacity = 0
-        let gw = 0.074 * to
-        nhayMat.contents = art.loe("#fff7cc"); nhayMat.frame = vuong(x - 0.125 * to, hy - 0.115 * to, 1.5 * gw)
         CATransaction.commit()
-        nhipLua()
-        soV.frame = CGRect(x: x * vu - dp(45), y: (cp.y + 0.02) * vu - dp(20), width: dp(90), height: dp(52))
-        soV.so = i + 1
-        soV.dinh = dinh
+        nhipQuang()
+        // ô số ở đúng chỗ đèn (0, 0), hàng sao trên vành huy hiệu: cao 2,4 ô phía trên ô số
+        let g = art.V.choJ(i % s.VM), a = max(dp(45), 1.2 * vu)
+        soV.vu = vu; soV.dinh = dinh; soV.so = i + 1
+        soV.frame = CGRect(x: g.x * vu - a, y: (g.y - 2.4) * vu, width: 2 * a, height: 2.4 * vu + dp(18))
         sv = -1; daVe = false
-        dungHoa()
         dungPhao()
         capNhat()
     }
 
-    /** Nhịp lửa (gardenFlame): pulse = .5 + .5·sin(2,55t + 1,7i); quầng r .87 + .07p, đục .84 + .13p; lõi r .218 + .018p, đục .66 + .14p;
-        ánh #ffda73 r .34, đục .22 + .1p; sao nháy wink = max(0, sin(1,95t + 2,32i))^6 ở (-.125, -.115). Giảm chuyển động: đứng ở p = 0, không nháy. */
-    private func nhipLua() {
-        for l in [haloL, loiL, anhL, nhayMat] { l.removeAllAnimations() }
-        func dat(_ l: CALayer, _ R: CGFloat, _ r0: CGFloat, _ r1: CGFloat, _ a0: CGFloat, _ a1: CGFloat) {
-            if calm { l.setAffineTransform(CGAffineTransform(scaleX: r0 / R, y: r0 / R)); l.opacity = Float(a0); return }
-            let n = 24, T = 2 * Double.pi / 2.55
-            let ps = (0...n).map { 0.5 + 0.5 * sin(2 * .pi * CGFloat($0) / CGFloat(n)) }
-            let sc = CAKeyframeAnimation(keyPath: "transform.scale"); sc.values = ps.map { (r0 + r1 * $0) / R }
-            let op = CAKeyframeAnimation(keyPath: "opacity"); op.values = ps.map { a0 + a1 * $0 }
-            let g = CAAnimationGroup(); g.animations = [sc, op]; g.duration = T; g.repeatCount = .infinity; g.isRemovedOnCompletion = false
-            g.timeOffset = (Double(i) * 1.7 / 2.55).truncatingRemainder(dividingBy: T)
-            l.add(g, forKey: "nhip")
-        }
-        dat(haloL, 0.94, 0.87, 0.07, 0.84, 0.13)
-        dat(loiL, 0.236, 0.218, 0.018, 0.66, 0.14)
-        dat(anhL, 0.39, 0.34, 0, 0.22, 0.1)
-        if calm { nhayMat.opacity = 0; return }
-        let n = 48, T = 2 * Double.pi / 1.95
-        let ws = (0...n).map { pow(max(0, sin(2 * .pi * CGFloat($0) / CGFloat(n))), 6) }
-        let sc = CAKeyframeAnimation(keyPath: "transform.scale"); sc.values = ws.map { max(0.01, $0) }
-        let op = CAKeyframeAnimation(keyPath: "opacity"); op.values = ws.map { $0 > 0.01 ? 1 : 0 }
+    private static let RQ: CGFloat = 0.965
+    /** Nhịp quầng (glassPulse8): pulse = .5 + .5·cos(2πt/2,55 + 2,4i); bán kính .85 + .115p, độ đục .50 + .14p. Giảm chuyển động: đứng ở .46. */
+    private func nhipQuang() {
+        haloL.removeAllAnimations()
+        func co(_ p: CGFloat) -> CGFloat { (0.85 + 0.115 * p) / GardenDen.RQ }
+        if calm { haloL.setAffineTransform(CGAffineTransform(scaleX: co(0.46), y: co(0.46))); haloL.opacity = 0.56; return }
+        let n = 24, T = 2.55
+        let ps = (0...n).map { 0.5 + 0.5 * cos(2 * .pi * CGFloat($0) / CGFloat(n)) }
+        let sc = CAKeyframeAnimation(keyPath: "transform.scale"); sc.values = ps.map { co($0) }
+        let op = CAKeyframeAnimation(keyPath: "opacity"); op.values = ps.map { 0.50 + 0.14 * $0 }
         let g = CAAnimationGroup(); g.animations = [sc, op]; g.duration = T; g.repeatCount = .infinity; g.isRemovedOnCompletion = false
-        g.timeOffset = (Double(i) * 2.32 / 1.95).truncatingRemainder(dividingBy: T)
-        nhayMat.add(g, forKey: "nhay")
+        g.timeOffset = (Double(i) * 2.39996 / (2 * .pi)).truncatingRemainder(dividingBy: 1) * T
+        haloL.add(g, forKey: "nhip")
+    }
+
+    /** Đặt ảnh đèn kiểu k (0 tắt, 1 thắp, 2 tới lượt): chân ở giữa huy hiệu + nửa chiều cao (đã thắng thấp thêm .055). */
+    private func khungDen(_ ten: String, _ thang: Bool) -> CGRect {
+        let vu = s.vu, kit = s.art.kit, H = caoDen(thang), q = tam, fy = q.y + H * 0.5 + (thang ? 0.055 : 0)
+        let px = kit.px(ten), h = H * px.height / 252, w = h * kit.ratio(ten)
+        return CGRect(x: (q.x - w * kit.anchorX(ten)) * vu, y: (fy - h) * vu, width: w * vu, height: h * vu)
     }
 
     /** Đọc lại trạng thái (sao, màn tới lượt, độ sáng đang diễn) và vẽ lại phần đổi. */
     func capNhat() {
-        let st = s.pr.stars(i)
-        let an = s.denMo(i)
-        let svN: CGFloat = st > 0 ? (an?.s ?? 1) : 0
-        let toi = s.laToi(i)
+        let thang = self.thang, an = s.denMo(i)
+        let svN: CGFloat = thang ? (an?.s ?? 1) : 0
+        let toi = s.laToi(i), kit = s.art.kit
         if !daVe || abs(svN - sv) > 0.004 || toi != dangToi {
-            tatV.image = s.art.den(c, sang: false, vua: st > 0 || toi)
-            if sangV.image == nil { sangV.image = s.art.den(c, sang: true) }
-            sangV.alpha = min(1, svN * 1.3)
+            let k0 = GardenArt.den(c, toi ? 2 : 0), k1 = GardenArt.den(c, 1), kt = "dc\(COL[c % COL.count])"
+            tatV.image = kit.img(k0); tatV.frame = khungDen(k0, thang)
+            if sangV.image == nil { sangV.image = kit.img(k1) }
+            sangV.frame = khungDen(k1, thang)
             sangV.isHidden = svN <= 0
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            quangL.opacity = Float(min(1, svN + 0.56 * lua))
+            if thang { truL.contents = kit.img(kt)?.cgImage; truL.frame = khungDen(kt, thang) }
             CATransaction.commit()
             vongV.dat(sv: svN, toi: toi, dinh: dinh)
             sv = svN
+            datLua(svN)
         }
         if toi != dangToi || !daVe { dangToi = toi; nhay(toi) }
+        nhayKinh()
         soV.dat(st: s.saoHien(i), la: s.laSo(i))
-        capNhatHoa()
         daVe = true
     }
+    /** Độ đục các lớp sáng theo độ sáng s và độ loé f lúc vừa bật. */
+    private func datLua(_ sv: CGFloat) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let st = thang
+        sangV.alpha = min(1, sv * (0.9925 + 0.12 * lua))
+        truL.opacity = st ? Float(min(1, 1.08 * sv * (1 + 0.08 * lua))) : 0
+        loeL.opacity = Float(st ? 0.66 * lua : 0)
+        quangL.opacity = Float(st ? min(1, sv + 0.56 * lua) : 0)
+        let k = 1 + 0.24 * lua / 0.9
+        haloW.transform = CATransform3DMakeScale(k, k, 1)
+        CATransaction.commit()
+    }
 
-    // ---------- cảnh thắng (gardenFlash, gardenFlame lúc loé, gardenFanfare) ----------
+    // ---------- cảnh thắng (gardenFlash, gardenFlame lúc loé, lanternOrbit8, gardenFanfare, veDanVuon) ----------
     /** Độ loé hiện tại (0 khi không diễn). */
     private var lua: CGFloat = 0
-    /** Mỗi khung lúc đèn này đang diễn cảnh (thắng lần đầu, chơi lại, lần đầu ra vườn). t: đồng hồ của cảnh, lift: chỗ trống phía trên đèn (0..1). */
-    func buocCanh(_ t: CGFloat, lift: CGFloat) {
+    /** Mỗi khung lúc đèn này đang diễn cảnh (thắng lần đầu, chơi lại, lần đầu ra vườn). t: đồng hồ của cảnh, lift: chỗ trống phía trên đèn (0..1),
+        tren: khoảng từ đèn lên mép trên phần nhìn thấy (ô), moi: thắng lần đầu (có đom đóm mang lửa tới). */
+    func buocCanh(_ t: CGFloat, lift: CGFloat, tren: CGFloat, moi: Bool) {
         let u = t - GardenScreen.MOI_LUA
         let f: CGFloat = !calm && u >= 0 && u < 0.72 ? pow(sin(.pi * pow(u / 0.72, 0.6)), 2) : 0
-        let st = s.pr.stars(i)
+        if f > 0 || lua > 0 { lua = f; datLua(thang ? (s.denMo(i)?.s ?? 1) : 0) }
+        buocQuay(u)
+        buocTruyen(moi ? t : -1, tren)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        if f > 0 || lua > 0 {
-            lua = f
-            let sv = st > 0 ? (s.denMo(i)?.s ?? 1) : 0
-            loeL.opacity = Float(st > 0 ? 0.66 * f : 0)
-            quangL.opacity = Float(st > 0 ? min(1, sv + 0.56 * f) : 0)
-            haloW.transform = CATransform3DMakeScale(1 + 0.24 * f / 0.94, 1 + 0.24 * f / 0.94, 1)
-            loiW.transform = CATransform3DMakeScale(1 + 0.075 * f / 0.236, 1 + 0.075 * f / 0.236, 1)
-            anhLua.opacity = Float(0.35 * f)
-        }
-        // tia sao hai bên đèn, t - .86 trong 0..0,94
-        let tp = t - GardenScreen.MOI_LUA
-        if calm || s.dangSua || tp < 0 || tp >= 0.94 || phao.isEmpty { phaoL.isHidden = true; CATransaction.commit(); return }
+        defer { CATransaction.commit() }
+        // tia sao hai bên đèn, u trong 0..0,94
+        if calm || s.dangSua || u < 0 || u >= 0.94 || phao.isEmpty { phaoL.isHidden = true; return }
         phaoL.isHidden = false
-        let vu = s.vu, q = s.choDen(i), ox = q.x, oy = q.y - 0.5
+        let vu = s.vu, q = tam
         for (n, b) in phao.enumerated() {
             let sign: CGFloat = n < 3 ? -1 : 1, j = CGFloat(n % 3)
-            let delay = 0.085 * j + (sign > 0 ? 0.026 : 0), uu = (tp - delay) / (0.94 - delay)
+            let delay = 0.085 * j + (sign > 0 ? 0.026 : 0), uu = (u - delay) / (0.94 - delay)
             if uu <= 0 || uu >= 1 { b.forEach { $0.isHidden = true }; continue }
             let fq = sin(.pi * pow(uu, 0.72)), r = (n % 3 == 1 ? 0.138 : 0.099) * fq
             let dx = sign * (0.21 + (0.66 - j * 0.17) * uu * (2 - uu)), dy = -(0.29 + j * 0.38) * lift * uu * (3 - 2.25 * uu)
-            let X = (ox + dx) * vu, Y = (oy + dy) * vu
+            let X = (q.x + dx) * vu, Y = (q.y + dy) * vu
             func dat(_ l: CALayer, _ x: CGFloat, _ y: CGFloat, _ R: CGFloat, _ a: CGFloat) {
                 l.isHidden = R <= 0 || a <= 0; l.bounds = CGRect(x: 0, y: 0, width: 2 * R * vu, height: 2 * R * vu); l.position = CGPoint(x: x, y: y); l.opacity = Float(min(1, a))
             }
             dat(b[0], X, Y, 0.255, 0.96 * fq)
             dat(b[1], X, Y, 1.5 * r * 1.2, 1)
             dat(b[2], X, Y, 1.5 * r * 0.8, 1)
-            dat(b[3], (ox + dx * 0.81) * vu, (oy + dy * 0.84) * vu, 0.25 * r, 1); b[3].cornerRadius = 0.25 * r * vu
+            dat(b[3], (q.x + dx * 0.81) * vu, (q.y + dy * 0.84) * vu, 0.25 * r, 1); b[3].cornerRadius = 0.25 * r * vu
         }
-        CATransaction.commit()
+    }
+    /** Đốm lửa lượn quanh đèn trong .96 giây đầu. */
+    private func buocQuay(_ age: CGFloat) {
+        let manh: CGFloat = calm || age < 0 || age >= 0.96 || !thang ? 0 : min(1, age / 0.10, (0.96 - age) / 0.24)
+        if manh <= 0 { quayV?.removeFromSuperview(); quayV = nil; return }
+        let vu = s.vu, H = caoDen(true) * vu, q = tam
+        if quayV == nil { let v = GardenQuay(s.art, c); insertSubview(v, aboveSubview: sangV); quayV = v }
+        quayV?.frame = CGRect(x: q.x * vu - 0.7 * H, y: q.y * vu + 0.055 * vu - 0.7 * H, width: 1.4 * H, height: 1.4 * H)
+        quayV?.dat(H, age, manh)
+    }
+    /** Đom đóm mang lửa tới đèn vừa thắng (veDanVuon 22/12): một con, bay vòng cung ngắn trong đúng cột của đèn, giây .08–1,02 của cảnh. */
+    private func buocTruyen(_ t: CGFloat, _ tren: CGFloat) {
+        if calm || s.dangSua || t < 0.08 || t >= 1.02 { if let v = truyen { v.0.removeFromSuperlayer(); v.1.removeFromSuperlayer(); truyen = nil }; return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if truyen == nil {
+            let a = CALayer(), b = CALayer()
+            a.contents = s.art.sang(GardenArt.GLIT[c % 6]); b.contents = s.art.kit.img("dd\(COL[c % COL.count])1")?.cgImage
+            layer.addSublayer(a); layer.addSublayer(b); truyen = (a, b)
+        }
+        guard let v = truyen else { return }
+        func es(_ x: CGFloat) -> CGFloat { let q = x.clamped(0, 1); return q * q * (3 - 2 * q) }
+        let vu = s.vu, q = tam, u = (t - 0.08) / 0.94, f = 1 - u * u * (3 - 2 * u)
+        let rise = (tren - 0.22).clamped(0.45, 1.64), side: CGFloat = q.x > 5 ? -1 : 1
+        let X = q.x + side * (0.46 * f + 0.28 * sin(.pi * u)), Y = q.y - rise * f, fade = es(u / 0.22) * (1 - es((u - 0.72) / 0.28))
+        v.0.frame = vuong(X, Y + 0.07, 0.34); v.0.opacity = Float(fade * 0.64)
+        let w = (0.25 + 0.13 * fade) * (0.52 + 0.48 * f) * 0.0109 * 210 / 1.92, h = w * 204 / 210
+        v.1.bounds = CGRect(x: 0, y: 0, width: w * vu, height: h * vu); v.1.position = CGPoint(x: X * vu, y: Y * vu); v.1.opacity = Float(fade)
+        // vỗ cánh: thân co ngang nhẹ theo nhịp cánh
+        v.1.setAffineTransform(CGAffineTransform(scaleX: 0.94 + 0.06 * sin(u * 27), y: 1))
     }
     /** Hết cảnh: trả lửa về nhịp thường, ẩn tia. */
     func hetCanh() {
         lua = 0
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        loeL.opacity = 0; anhLua.opacity = 0; phaoL.isHidden = true
-        haloW.transform = CATransform3DIdentity; loiW.transform = CATransform3DIdentity
-        CATransaction.commit()
+        phaoL.isHidden = true
+        buocQuay(-1); buocTruyen(-1, 0)
         soV.hetNay()
+        sv = -1
         capNhat()
     }
     private func dungPhao() {
         phao.forEach { $0.forEach { $0.removeFromSuperlayer() } }; phao.removeAll()
+        phaoL.isHidden = true
+        guard thang else { return }   // chỉ đèn đã thắng mới có lúc diễn; đèn mới thắng thì khu được dựng sau khi đã ghi sao
         let art = s.art
         let tint = GardenArt.GLIT[c % 6]
         for n in 0..<6 {
@@ -706,31 +618,88 @@ final class GardenDen: UIView {
             for l in b { l.isHidden = true; phaoL.addSublayer(l) }
             phao.append(b)
         }
-        phaoL.isHidden = true
     }
 
-    /** Màn tới lượt: ánh vàng dịu #ffbd52 bán kính hr·1,35 (đục .24 + .08p) và sao loé #fff3bf ở góc trên trái huy hiệu, p = .5 + .5·sin 3t. */
+    // ---------- màn tới lượt (gardenCurrent8) ----------
+    /** Ánh vàng #ffbd52, vành vàng thở, viền sáng và một tia chạy quanh viền 2,8 giây một vòng, kéo đuôi 1,88 rad. */
     private func nhay(_ bat: Bool) {
         nhayL.sublayers?.forEach { $0.removeFromSuperlayer() }
         guard bat else { return }
-        let vu = s.vu
-        let hr = 0.56 * to
-        let g = CALayer(); g.contents = s.art.sang("#ffbd52"); g.compositingFilter = "plusL"
-        g.frame = CGRect(x: -hr * 1.35 * vu, y: -hr * 1.35 * vu, width: 2.7 * hr * vu, height: 2.7 * hr * vu)
-        let gl = CALayer(); gl.contents = s.art.loe("#fff3bf")
-        let gr0: CGFloat = 0.1125 * 1.5
-        gl.bounds = CGRect(x: 0, y: 0, width: 2 * gr0 * vu, height: 2 * gr0 * vu); gl.position = CGPoint(x: -0.7 * hr * vu, y: -0.7 * hr * vu)
-        nhayL.addSublayer(g); nhayL.addSublayer(gl)
-        if calm { g.opacity = 0.28; return }
-        let T = 2 * Double.pi / 3
-        let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0.24; a.toValue = 0.32
-        let b = CABasicAnimation(keyPath: "transform.scale"); b.fromValue = 0.10 / 0.1125; b.toValue = 0.125 / 0.1125
-        for (l, an) in [(g, a), (gl, b)] as [(CALayer, CABasicAnimation)] {
-            an.duration = T / 2; an.autoreverses = true; an.repeatCount = .infinity; an.isRemovedOnCompletion = false
-            an.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            l.add(an, forKey: "tho")
+        let vu = s.vu, hr = self.hr, art = s.art, T = 2.8, n = 56
+        func hop(_ r: CGFloat) -> CGRect { CGRect(x: -r * vu, y: -r * vu, width: 2 * r * vu, height: 2 * r * vu) }
+        func lap(_ l: CALayer, _ ds: [(String, [Any])]) {
+            let g = CAAnimationGroup()
+            g.animations = ds.map { let a = CAKeyframeAnimation(keyPath: $0.0); a.values = $0.1; return a }
+            g.duration = T; g.repeatCount = .infinity; g.isRemovedOnCompletion = false
+            l.add(g, forKey: "vong")
         }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let cyc = (0...n).map { 2 * CGFloat.pi * CGFloat($0) / CGFloat(n) }, ps = cyc.map { 0.5 + 0.5 * sin(2 * $0) }
+        let g = CALayer(); g.contents = art.sang("#ffbd52"); g.compositingFilter = "plusL"; g.frame = hop(hr * 1.36); g.opacity = 0.295
+        let v = CALayer(); v.contents = art.vanh(hr); v.frame = hop(hr + 0.13); v.opacity = 0.825
+        let r = CAShapeLayer(); r.path = UIBezierPath(ovalIn: hop(hr)).cgPath; r.fillColor = nil; r.strokeColor = UIColor(hex: "#ffdf72").cgColor; r.lineWidth = 0.065 * vu
+        // đuôi tia: dải màu quay quanh tâm, chỉ hiện trên viền
+        let R = hr + 0.05, duoi = CAGradientLayer(); duoi.type = .conic; duoi.frame = hop(R)
+        duoi.startPoint = CGPoint(x: 0.5, y: 0.5); duoi.endPoint = CGPoint(x: 1, y: 0.5)
+        duoi.colors = ["#ffcb4600", "#ffcb4600", "#ffed93ff", "#fffde3ff"].map { DuongTG.hx($0) }
+        let a0 = 1 - 1.88 / (2 * CGFloat.pi); duoi.locations = [0, NSNumber(value: Double(a0)), NSNumber(value: Double(a0 + (1 - a0) * 0.55)), 1]
+        let vien = CAShapeLayer(); vien.frame = duoi.bounds; vien.fillColor = nil; vien.strokeColor = UIColor.white.cgColor; vien.lineWidth = 0.09 * vu
+        vien.path = UIBezierPath(ovalIn: duoi.bounds.insetBy(dx: 0.05 * vu, dy: 0.05 * vu)).cgPath; duoi.mask = vien
+        let dau = CALayer(), dq = CALayer(), dl = CALayer()
+        dq.contents = art.sang("#ffb127"); dq.compositingFilter = "plusL"; dq.frame = hop(0.28); dq.opacity = 0.98
+        let gl: CGFloat = 0.169; dl.contents = art.loe("#fffde0"); dl.frame = hop(1.5 * gl)
+        dau.addSublayer(dq); dau.addSublayer(dl)
+        for l in [g, v, r, duoi, dau] { nhayL.addSublayer(l) }
+        func goc(_ c: CGFloat) -> CGFloat { c - 0.88 }
+        func diem(_ a: CGFloat) -> CGPoint { let low = pow(max(0, sin(a)), 6), o = (hr - 0.055 * low) * vu; return CGPoint(x: o * cos(a), y: o * sin(a)) }
+        duoi.transform = CATransform3DMakeRotation(goc(0), 0, 0, 1); dau.position = diem(goc(0))
+        if calm { return }
+        lap(g, [("opacity", ps.map { 0.23 + 0.13 * $0 })])
+        lap(v, [("opacity", ps.map { 0.65 + 0.35 * $0 })])
+        lap(duoi, [("transform.rotation.z", cyc.map { goc($0) })])
+        lap(dau, [("position", cyc.map { NSValue(cgPoint: diem(goc($0))) })])
+        lap(dl, [("transform.scale", zip(cyc, ps).map { (c, p) in (0.144 + 0.025 * p) * (1 - 0.48 * pow(max(0, sin(goc(c))), 6)) / gl })])
     }
+
+    /** Tia loé trên kính đèn chưa thắp: mỗi 1,68 giây một lần, lần lượt ba chỗ trên kính; đèn chưa tới lượt loé nhỏ hơn (.46). */
+    private func nhayKinh() {
+        let bat = !thang, khoa = bat ? (dangToi ? 2 : 1) : 0
+        if khoa == kieuKinh && daVe { return }
+        kieuKinh = khoa
+        kinhL.removeAllAnimations()
+        kinhL.isHidden = !bat
+        guard bat else { return }
+        let vu = s.vu, H = caoDen(false), q = tam, D = GameView.LOE[c % 6], he: CGFloat = (c == 2 ? 0.78 : 1) * (dangToi ? 1 : 0.46)
+        let C = H * 0.119 * he * 1.78   // bán kính ảnh ở cỡ lớn nhất
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        kinhL.contents = s.art.saoKinh
+        kinhL.bounds = CGRect(x: 0, y: 0, width: 2 * C * vu, height: 2 * C * vu)
+        func diem(_ n: Int, _ v: CGFloat) -> CGPoint {
+            let tr = (v - 0.5) * 14, d = D[n % D.count]
+            return CGPoint(x: (q.x + H * (d.0 + tr) / 252) * vu, y: (q.y + H * (d.1 - 126 - tr * 0.56) / 252) * vu)
+        }
+        kinhL.position = diem(0, 0.5)
+        if calm { kinhL.opacity = 0.42; kinhL.setAffineTransform(CGAffineTransform(scaleX: 0.66, y: 0.66)); return }
+        kinhL.opacity = 0
+        var mo = [CGFloat](), vt = [NSValue](), tf = [NSValue](), tg = [NSNumber]()
+        for n in 0..<3 {
+            for j in 0...10 {
+                let v = CGFloat(j) / 10, sp = pow(sin(.pi * v), 2), k = (0.049 + 0.070 * sp) / 0.119
+                tg.append(NSNumber(value: (Double(n) + 0.53 * Double(v)) / 3))
+                mo.append(sp); vt.append(NSValue(cgPoint: diem(n, v)))
+                tf.append(NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeRotation(-0.17 + 0.25 * v, 0, 0, 1), k, k, 1)))
+            }
+        }
+        tg.append(1); mo.append(0); vt.append(vt[0]); tf.append(tf[0])
+        let T = 3 * 1.68, g = CAAnimationGroup()
+        g.animations = [("opacity", mo as [Any]), ("position", vt), ("transform", tf)].map { let a = CAKeyframeAnimation(keyPath: $0.0); a.values = $0.1; a.keyTimes = tg; return a }
+        g.duration = T; g.repeatCount = .infinity; g.isRemovedOnCompletion = false
+        g.timeOffset = (Double(i) * 1.618034 + Double(c) * 0.147).truncatingRemainder(dividingBy: 3) * 1.68
+        kinhL.add(g, forKey: "kinh")
+    }
+    private var kieuKinh = -1
 
     /** Lắc ô số (chạm màn chưa tới lượt). */
     func lac() {
@@ -741,9 +710,41 @@ final class GardenDen: UIView {
     }
 }
 
-/** Nền tròn tối của huy hiệu đèn và vòng viền. */
+/** Đốm lửa lượn một vòng nghiêng quanh đèn vừa thắp, kéo theo vệt ngắn (lanternOrbit8, cùng công thức với domQuay trong màn chơi).
+    Vẽ cả hai nửa trên một lớp trước đèn: đoạn khuất sau thân tự mờ đi. */
+final class GardenQuay: UIView {
+    private let art: GardenArt, c: Int
+    private var H: CGFloat = 0, age: CGFloat = 0, manh: CGFloat = 0
+    init(_ art: GardenArt, _ c: Int) { self.art = art; self.c = c; super.init(frame: .zero); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; layer.compositingFilter = "plusL" }
+    required init?(coder: NSCoder) { fatalError() }
+    func dat(_ H: CGFloat, _ age: CGFloat, _ manh: CGFloat) { self.H = H; self.age = age; self.manh = manh; setNeedsDisplay() }
+    override func draw(_ rect: CGRect) {
+        guard let g = UIGraphicsGetCurrentContext(), manh > 0.02 else { return }
+        let u = min(1, age / 0.72), rush = (1 - u) * (1 - u), th = 2 * .pi * (age / 2.5 + 0.712 * (1 - rush)) - 0.74
+        let R = 0.379 + 0.064 * sin(.pi * u), S: CGFloat = 0.26, quet = 0.96 + 1.12 * rush + 0.36 * (1 - u)
+        let mo = GameView.KINH[c % 6], sang = UIColor(red: mo.0 + (1 - mo.0) * 0.38, green: mo.1 + (249 / 255 - mo.1) * 0.38, blue: mo.2 + (221 / 255 - mo.2) * 0.38, alpha: 1).cgColor
+        let mau = UIColor(red: mo.0, green: mo.1, blue: mo.2, alpha: 0.55).cgColor
+        g.translateBy(x: bounds.midX, y: bounds.midY + H * (GameView.TAM_KINH[c % 6] / 252 - 0.5)); g.scaleBy(x: H, y: H); g.rotate(by: -0.39)
+        g.setBlendMode(.plusLighter); g.setLineCap(.round)
+        func hien(_ a: CGFloat) -> CGFloat { sin(a) >= 0 ? 1 : 0.82 * max(0, min(1, (abs(cos(a) * R) - 0.22) / 0.10)) }
+        let al = min(1, manh) * (0.76 + 0.24 * (1 - u))
+        for i in 0..<12 {
+            let k = (CGFloat(i) + 0.5) / 12, a = th - (1 - k) * quet, da = quet / 24, h = hien(a)
+            if h <= 0.01 { continue }
+            let p = CGMutablePath(); p.move(to: CGPoint(x: cos(a - da) * R, y: sin(a - da) * S)); p.addLine(to: CGPoint(x: cos(a + da) * R, y: sin(a + da) * S))
+            g.addPath(p); g.setAlpha(al * k * k * 0.64 * h); g.setStrokeColor(mau); g.setLineWidth(0.052 * k); g.strokePath()
+            g.addPath(p); g.setAlpha(al * k * h); g.setStrokeColor(sang); g.setLineWidth(0.021 * k); g.strokePath()
+        }
+        let x = R * cos(th), y = S * sin(th), r = 0.041 + 0.012 * (1 - u), h = hien(th), q = UIImage(cgImage: art.sang(GardenArt.GLIT[c % 6]))
+        for (k, a) in [(CGFloat(3.6), CGFloat(0.88)), (2.2, 0.72)] { q.draw(in: CGRect(x: x - r * k, y: y - r * k, width: 2 * r * k, height: 2 * r * k), blendMode: .plusLighter, alpha: a * al * h) }
+        g.setAlpha(al * h); g.setFillColor(DuongTG.hx("#fffbe3")); g.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+    }
+}
+
+/** Mặt tròn của huy hiệu đèn (lamHH, veHuyHieu 22/12): màu của khu lúc đêm, sáng dần khi đèn thắp, viền .065 ô. */
 final class GardenVong: UIView {
     var vu: CGFloat = 40
+    var khu = 0
     private var sv: CGFloat = 0
     private var toi = false
     private var dinh = false
@@ -756,43 +757,41 @@ final class GardenVong: UIView {
     }
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let q = bounds.insetBy(dx: 2, dy: 2)
-        let hr = q.width / 2
-        let tam = CGPoint(x: q.midX, y: q.midY)
-        c.saveGState()
-        c.addEllipse(in: q); c.clip()
-        let c0 = sv > 0 ? UIColor(44, 60, 108, 235) : UIColor(26, 34, 70, 235)
-        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [c0.cgColor, UIColor(10, 14, 34, 235).cgColor] as CFArray, locations: [0.1, 1]) {
-            let o = CGPoint(x: tam.x, y: tam.y - hr * 0.25)
-            c.drawRadialGradient(g, startCenter: o, startRadius: 0, endCenter: o, endRadius: hr, options: [.drawsAfterEndLocation])
+        let q = bounds.insetBy(dx: 4, dy: 4), hr = q.width / 2, k = hr / 80, cs = CGColorSpaceCreateDeviceRGB()
+        let (m0, m1) = GardenArt.HH[khu % 5], nhan = UIColor(hex: "#8B9ACB")
+        func toiDi(_ h: String) -> UIColor { let a = GardenArt.rgb(UIColor(hex: h)), b = GardenArt.rgb(nhan); return UIColor(red: a.0 * b.0, green: a.1 * b.1, blue: a.2 * b.2, alpha: 1) }
+        func mat(_ a: UIColor, _ b: UIColor, _ mo: CGFloat) {
+            guard let g = CGGradient(colorsSpace: cs, colors: [a.withAlphaComponent(mo).cgColor, b.withAlphaComponent(mo).cgColor] as CFArray, locations: [0, 1]) else { return }
+            c.drawRadialGradient(g, startCenter: CGPoint(x: q.midX, y: q.minY + 66 * k), startRadius: 5 * k, endCenter: CGPoint(x: q.midX, y: q.midY), endRadius: 83 * k, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
-        // bóng mềm dưới chân đèn (lamHH 21/12: elip (80, 139) bán trục 30 × 7 trong khung 160, #08162c59)
-        let k = hr / 79
-        c.setFillColor(UIColor(hex: "#08162c59").cgColor)
-        c.fillEllipse(in: CGRect(x: tam.x - 30 * k, y: tam.y + 59 * k - 7 * k, width: 60 * k, height: 14 * k))
+        c.saveGState(); c.addEllipse(in: q); c.clip()
+        mat(toiDi(m0), toiDi(m1), 1)
+        c.setFillColor(DuongTG.hx("#08162c59")); c.fillEllipse(in: CGRect(x: q.midX - 30 * k, y: q.minY + 132 * k, width: 60 * k, height: 14 * k))
+        if sv > 0 {
+            let e = min(1, sv)
+            mat(UIColor(hex: m0), UIColor(hex: m1), 0.28 * e)
+            c.setFillColor(UIColor(red: 13 / 255, green: 19 / 255, blue: 49 / 255, alpha: 0.32 * e).cgColor); c.fill(q)
+        }
         c.restoreGState()
-        let mau: UIColor
-        if toi { mau = UIColor(255, 211, 110) }
-        else if sv > 0 { mau = GardenArt.mix(UIColor(70, 82, 134), UIColor(252, 240, 214), min(1, sv)) }
-        else if dinh { mau = UIColor(181, 113, 76) }
-        else { mau = UIColor(70, 82, 127) }
-        let lw = 0.065 * vu
-        let p = UIBezierPath(ovalIn: q.insetBy(dx: lw / 2 - 0.5, dy: lw / 2 - 0.5)); p.lineWidth = lw
+        let mau: UIColor = toi ? UIColor(hex: "#FFD36E") : sv > 0 ? GardenArt.mix(UIColor(70, 82, 134), UIColor(255, 202, 103), min(1, sv)) : UIColor(hex: dinh ? "#D88F53" : "#6379AE")
+        let p = UIBezierPath(ovalIn: q); p.lineWidth = 0.065 * vu
         mau.setStroke(); p.stroke()
     }
 }
 
-/** Ô số màn (28×22 dp) trên đế xám, và hàng 3 sao bên dưới (giống thanh sao trong màn chơi). Tâm ô số ở (giữa, 20 dp).
-    Bản 21/12: sao dùng ảnh sao thưởng (litAward / emptyAward, SaoVe); sao là lớp riêng để nảy lần lượt khi vừa thắng (gardenStars). */
+/** Ô số màn (viên cao 22 dp) đặt trên mặt đường và hàng 3 sao trên vành huy hiệu (bản 22/12). Tâm ô số ở (giữa, 2,4 ô từ mép trên).
+    Sao dùng ảnh sao thưởng (SaoVe): giữa .39 ô, hai bên .33 ô nghiêng 13°, thấp hơn; mỗi sao một lớp riêng để nảy lần lượt khi vừa thắng (gardenStars). */
 final class GardenSo: UIView {
+    var vu: CGFloat = 40 { didSet { if vu != oldValue { setNeedsLayout(); setNeedsDisplay() } } }
     var so = 1 { didSet { if so != oldValue { setNeedsDisplay() } } }
-    var dinh = false { didSet { if dinh != oldValue { setNeedsDisplay() } } }
+    var dinh = false { didSet { if dinh != oldValue { setNeedsDisplay(); setNeedsLayout() } } }
     private var st = -1
     private var la = false
     /** Ba sao trái, giữa, phải; mỗi sao một ánh loé trắng bốn cánh ở góc trên phải (--flash). */
     private let saoL = [CALayer(), CALayer(), CALayer()]
     private let loeL = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
     private var dangNay = false
+    private var yO: CGFloat { 2.4 * vu }
     override init(frame: CGRect) {
         super.init(frame: frame); isOpaque = false; backgroundColor = .clear; contentMode = .redraw; isUserInteractionEnabled = false
         let p = UIBezierPath()
@@ -816,11 +815,13 @@ final class GardenSo: UIView {
         xepSao()
     }
     /** Cỡ sao (phần hình sao, không tính lề ảnh): giữa to hơn. */
-    private func coSao(_ k: Int) -> CGFloat { k == 1 ? dp(15.5) : dp(13) }
+    private func coSao(_ k: Int) -> CGFloat { (k == 1 ? 0.39 : 0.33) * vu }
+    /** Dáng thường của sao k: hai sao bên nghiêng ra ngoài 13°. */
+    private func dang(_ k: Int) -> CGAffineTransform { k == 1 ? .identity : CGAffineTransform(rotationAngle: (k == 0 ? -13 : 13) * .pi / 180) }
     override func layoutSubviews() { super.layoutSubviews(); xepSao() }
     private func xepSao() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let X = bounds.midX, Y = dp(20)
+        let X = bounds.midX, len: CGFloat = dinh ? 0.055 : 0
         for k in 0..<3 {
             let l = saoL[k]
             l.isHidden = st <= 0
@@ -828,8 +829,8 @@ final class GardenSo: UIView {
             let S = coSao(k), P = SaoVe.le(S), sang = k < st
             l.contents = SaoVe.anh(S, sang ? 1 : 0).cgImage
             l.bounds = CGRect(x: 0, y: 0, width: S + 2 * P, height: S + 2 * P)
-            l.position = CGPoint(x: X + CGFloat(k - 1) * dp(12.5), y: Y + dp(19.5) - (k == 1 ? dp(1.5) : 0))
-            if !dangNay { l.opacity = sang ? 1 : 0.55 }
+            l.position = CGPoint(x: X + CGFloat(k - 1) * 0.375 * vu, y: yO - ((k == 1 ? 1.770 : 1.657) + len) * vu)
+            if !dangNay { l.opacity = 1; l.setAffineTransform(dang(k)) }
             // ánh loé: 55% × 70% cỡ sao, trên −18%, phải −8%
             let f = loeL[k], fw = S * 0.55, fh = S * 0.70
             f.bounds = CGRect(x: -1, y: -1, width: 2, height: 2)
@@ -852,10 +853,10 @@ final class GardenSo: UIView {
             if tt >= 1 { thuong(j); continue }
             xong = false
             let u = max(0, tt), pop = pow(sin(.pi * pow(u, 0.72)), 2)
-            let size = earned ? 0.35 + 0.65 * es(u / 0.5) + 0.38 * pop : 1 + 0.18 * pop
+            let size = earned ? 0.35 + 0.65 * es(u / 0.5) + 0.19 * pop : 1 + 0.12 * pop
             l.opacity = Float(earned ? es(u / 0.32) : 1)
-            let ty = (earned ? 5 * (1 - es(u / 0.55)) : 0) - 2.5 * pop
-            l.setAffineTransform(CGAffineTransform(translationX: 0, y: dp(ty)).scaledBy(x: size, y: size))
+            let ty = earned ? 4 * (1 - es(u / 0.55)) : 0
+            l.setAffineTransform(dang(j).concatenating(CGAffineTransform(scaleX: size, y: size)).concatenating(CGAffineTransform(translationX: 0, y: dp(ty))))
             l.shadowOpacity = pop > 0.01 ? 1 : 0; l.shadowRadius = dp(3 * pop)
             loeL[j].opacity = Float(pop)
         }
@@ -865,8 +866,7 @@ final class GardenSo: UIView {
     /** Trả sao j về dáng thường. */
     private func thuong(_ j: Int) {
         let l = saoL[j]
-        l.setAffineTransform(.identity); l.shadowOpacity = 0; loeL[j].opacity = 0
-        l.opacity = j < st ? 1 : 0.55
+        l.setAffineTransform(dang(j)); l.shadowOpacity = 0; loeL[j].opacity = 0; l.opacity = 1
     }
     /** Hết cảnh: mọi sao về dáng thường. */
     func hetNay() {
@@ -878,66 +878,35 @@ final class GardenSo: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let X = bounds.midX, Y = dp(20)
+        let X = bounds.midX, Y = yO, cs = CGColorSpaceCreateDeviceRGB()
         let chu = "\(so)"
         let font = UIFont.systemFont(ofSize: dp(13.5), weight: .black)
-        let tw = (chu as NSString).size(withAttributes: [.font: font]).width
-        let w = max(dp(28), tw + dp(12))
-        // đế: rộng hơn ô số 6 dp mỗi bên, lộ dưới đáy ô số
-        let de = CGRect(x: X - w / 2 - dp(6), y: Y - dp(4), width: w + dp(12), height: dp(18))
-        UIColor(70, 80, 110, 150).setFill(); UIBezierPath(ovalIn: de).fill()
-        let dv = UIBezierPath(ovalIn: de); dv.lineWidth = dp(1); UIColor(46, 54, 78, 170).setStroke(); dv.stroke()
-        // ánh trắng mờ ở mép dưới đế
-        let hl = UIBezierPath()
-        let rx = de.width / 2 - dp(1.2), ry = de.height / 2 - dp(1.2)
-        for k in 0...20 {
-            let g = (25 + 130 * CGFloat(k) / 20) * .pi / 180
-            let pt = CGPoint(x: de.midX + cos(g) * rx, y: de.midY + sin(g) * ry)
-            if k == 0 { hl.move(to: pt) } else { hl.addLine(to: pt) }
+        let ts = (chu as NSString).size(withAttributes: [.font: font]), w = max(dp(28), ts.width + dp(14))
+        if la, let g = CGGradient(colorsSpace: cs, colors: [UIColor(255, 206, 120, 150).cgColor, UIColor(255, 206, 120, 0).cgColor] as CFArray, locations: [0, 1]) {
+            c.drawRadialGradient(g, startCenter: CGPoint(x: X, y: Y), startRadius: 0, endCenter: CGPoint(x: X, y: Y), endRadius: min(dp(22), bounds.height - Y), options: [])
         }
-        hl.lineWidth = dp(1); UIColor(255, 255, 255, 80).setStroke(); hl.stroke()
-        let sang = st > 0 || la
-        if la, let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(255, 206, 120, 150).cgColor, UIColor(255, 206, 120, 0).cgColor] as CFArray, locations: [0, 1]) {
-            c.drawRadialGradient(g, startCenter: CGPoint(x: X, y: Y), startRadius: 0, endCenter: CGPoint(x: X, y: Y), endRadius: dp(22), options: [])
-        }
-        let r = CGRect(x: X - w / 2, y: Y - dp(11), width: w, height: dp(22))
-        let pill = UIBezierPath(roundedRect: r, cornerRadius: dp(11))
+        let r = CGRect(x: X - w / 2, y: Y - dp(11), width: w, height: dp(22)), pill = UIBezierPath(roundedRect: r, cornerRadius: dp(11)), sang = st > 0 || la
         c.saveGState(); pill.addClip()
-        if la || st > 0 {
+        if sang {
             let cols = la ? [UIColor(255, 223, 131), UIColor(255, 185, 76)] : [UIColor(hex: "#F0221A33"), UIColor(hex: "#F23C2431")]
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cols.map { $0.cgColor } as CFArray, locations: [0, 1]) {
-                c.drawLinearGradient(g, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: [])
-            }
+            if let g = CGGradient(colorsSpace: cs, colors: cols.map { $0.cgColor } as CFArray, locations: [0, 1]) { c.drawLinearGradient(g, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: []) }
         } else { UIColor(14, 21, 48, 242).setFill(); c.fill(r) }
         c.restoreGState()
-        if sang {
-            // ánh trong mép trên
-            let q = r.insetBy(dx: dp(2.2), dy: dp(2.2))
-            let h = UIBezierPath()
-            h.addArc(withCenter: CGPoint(x: q.minX + q.height / 2, y: q.midY), radius: q.height / 2, startAngle: 200 * .pi / 180, endAngle: 270 * .pi / 180, clockwise: true)
-            h.addLine(to: CGPoint(x: q.maxX - q.height / 2, y: q.minY))
-            h.lineWidth = dp(1); UIColor(255, 255, 255, la ? 150 : 46).setStroke(); h.stroke()
-        }
         if sang {
             c.saveGState()
             c.addPath(pill.cgPath); c.setLineWidth(dp(1.6)); c.replacePathWithStrokedPath(); c.clip()
             let cols = ["#ffefb5", "#d88a36", "#854222", "#eda84d"].map { UIColor(hex: $0).cgColor }
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cols as CFArray, locations: [0, 0.38, 0.74, 1]) {
-                c.drawLinearGradient(g, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: [])
-            }
+            if let g = CGGradient(colorsSpace: cs, colors: cols as CFArray, locations: [0, 0.38, 0.74, 1]) { c.drawLinearGradient(g, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: []) }
             c.restoreGState()
-        } else {
-            pill.lineWidth = dp(1.6); UIColor(226, 168, 74, 115).setStroke(); pill.stroke()
-        }
+        } else { pill.lineWidth = dp(1.5); DuongTG.ui("#edb964a6").setStroke(); pill.stroke() }
         if dinh {
-            let o = UIBezierPath(roundedRect: r.insetBy(dx: -dp(2.5), dy: -dp(2.5)), cornerRadius: dp(13.5))
+            let o = UIBezierPath(roundedRect: r.insetBy(dx: -dp(2), dy: -dp(2)), cornerRadius: dp(13))
             o.lineWidth = dp(2); UIColor(rgb: 0xFF9A62).setStroke(); o.stroke()
         }
         let mau: UIColor, bong: UIColor?, dy: CGFloat
         if la { mau = UIColor(rgb: 0x512A0B); bong = UIColor(hex: "#FFE39F"); dy = dp(1) }
         else if st > 0 { mau = UIColor(rgb: 0xFFEDC0); bong = UIColor(rgb: 0x863917); dy = dp(1.2) }
-        else { mau = UIColor(rgb: 0x8E9AD0); bong = nil; dy = 0 }
-        let ts = (chu as NSString).size(withAttributes: [.font: font])
+        else { mau = UIColor(rgb: 0xD3DDFF); bong = nil; dy = 0 }
         let o = CGPoint(x: X - ts.width / 2, y: Y - ts.height / 2)
         if let b = bong { (chu as NSString).draw(at: CGPoint(x: o.x, y: o.y + dy), withAttributes: [.font: font, .foregroundColor: b]) }
         (chu as NSString).draw(at: o, withAttributes: [.font: font, .foregroundColor: mau])
@@ -1009,7 +978,12 @@ final class GardenO: UIView {
             w.add(a, forKey: "tho"); w.opacity = 0.25
             monL.addSublayer(w)
         }
-        if let k = k { veMon(k, q.x, q.y, L, xem ? 0.96 : 1, xem: xem) }
+        if let k = k {
+            // 22/12: mặt ô đổi theo món (cỏ, nước, gỗ, đá, cát), món nhỏ lại để không chạm đường
+            let m = CALayer(); m.contents = s.art.matO(k); m.frame = R(q.x - 0.75, q.y - 0.455, q.x + 0.75, q.y + 0.455); m.opacity = Float(0.88 * (xem ? 1 : 0.8 + 0.2 * L))
+            monL.addSublayer(m)
+            veMon(k, q.x, q.y + 0.055, L, xem ? 0.96 : 1, xem: xem)
+        }
         CATransaction.commit()
     }
 
@@ -1050,8 +1024,10 @@ final class GardenO: UIView {
     static func boHoatAnh(_ l: CALayer) { l.removeAllAnimations(); l.sublayers?.forEach { boHoatAnh($0) } }
     private static let NHAP: [Double] = (0...1257).map { i in let t = Double(i) * 20 * .pi / 1257; return 0.90 + 0.10 * sin(7 * t) * sin(3.1 * t) }
 
+    /** Cỡ từng món so với ô (22/12): nằm gọn giữa đường và hàng kế. */
+    private static let CO: [String: CGFloat] = ["khinh": 0.57, "cay": 0.71, "coi": 0.73, "leu": 0.80, "denda": 0.85, "xich": 0.8, "cong": 0.82, "chau": 0.86, "phun": 0.88]
     private func veMon(_ k: String, _ x: CGFloat, _ y: CGFloat, _ L: CGFloat, _ a: CGFloat, xem: Bool) {
-        let sc: CGFloat = 1.14
+        let sc: CGFloat = GardenO.CO[k] ?? 0.93
         let d = s.art.V.mon(k)
         let cy = y - 0.514 * sc
         let p0 = Double(x * 1.7 + y)
@@ -1155,8 +1131,8 @@ final class GardenO: UIView {
             // 21/12: elip nét đứt thành quầng vàng dẹt (scale 1 × .63, shine r 1,05 #ffc04b, .67)
             let v = CALayer()
             v.contents = s.art.sang("#ffc04b"); v.compositingFilter = "plusL"; v.opacity = 0.67
-            v.frame = R(x - 1.05, y - 1.05 * 0.63, x + 1.05, y + 1.05 * 0.63)
-            monL.insertSublayer(v, at: 0)
+            v.frame = R(x - 1.05, y - 0.055 - 1.05 * 0.63, x + 1.05, y - 0.055 + 1.05 * 0.63)
+            monL.insertSublayer(v, at: 1)
             let n = CABasicAnimation(keyPath: "transform.scale"); n.fromValue = 0.982; n.toValue = 1.018; n.duration = .pi / 4
             n.autoreverses = true; n.repeatCount = .infinity; n.isRemovedOnCompletion = false; n.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             monL.add(n, forKey: "xem")
@@ -1363,10 +1339,18 @@ final class GardenBanhRang: UIView {
         p.addEllipse(in: CGRect(x: 22, y: 21, width: 20, height: 20))
         return p
     }()
-    override func draw(_ rect: CGRect) {
-        guard let c = UIGraphicsGetCurrentContext() else { return }
-        let k = min(bounds.width, bounds.height) / 68
-        c.translateBy(x: (bounds.width - 68 * k) / 2 + 2 * k, y: (bounds.height - 68 * k) / 2 + 2 * k); c.scaleBy(x: k, y: k)
+    /** Ảnh bánh răng có lề như ảnh biểu tượng của kit (118 × 122), dùng cho phím Cài đặt cạnh nút "?". */
+    static let anhPhim: UIImage = {
+        let f = UIGraphicsImageRendererFormat(); f.scale = 3; f.opaque = false; f.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: CGSize(width: 59, height: 61), format: f).image { c in
+            c.cgContext.translateBy(x: 6.5, y: 7.5)
+            ve(c.cgContext, CGSize(width: 46, height: 46))
+        }
+    }()
+    override func draw(_ rect: CGRect) { if let c = UIGraphicsGetCurrentContext() { GardenBanhRang.ve(c, bounds.size) } }
+    private static func ve(_ c: CGContext, _ co: CGSize) {
+        let k = min(co.width, co.height) / 68
+        c.translateBy(x: (co.width - 68 * k) / 2 + 2 * k, y: (co.height - 68 * k) / 2 + 2 * k); c.scaleBy(x: k, y: k)
         let h = GardenBanhRang.hinh
         c.setLineJoin(.round); c.setLineCap(.round)
         c.saveGState(); c.translateBy(x: 0, y: 2.4)
