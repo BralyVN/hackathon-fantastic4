@@ -1,5 +1,7 @@
 // Độ khó theo trình độ người chơi (đặc tả 6.2 của anh Thực, 22/12/2026; chuyển từ nguon/trinh-do.js).
-//   Màn khó (10, 15, …, 100): bản đồ và số lượt dư đổi theo nhóm. Màn nhịp (hai màn ngay trước màn khó, từ Màn 13): bớt lượt dư.
+//   Màn khó (10, 15, …, 100): nhóm Phổ thông và Giỏi chơi bản đồ sâu hơn, nhóm Đang học chơi bản đồ gốc.
+//   Số lượt ở mọi màn, mọi nhóm: số chạm ít nhất (chấm tròn) + 3 (ba sao). Trừ hết chấm mới trừ tới sao, hết sao là thua, thắng còn mấy sao thì được bấy nhiêu
+//   (anh Khải chốt 23/12/2026; đặc tả gốc cho một số màn ít hơn 3 lượt dư nên 3 sao tắt cùng lúc khi thua).
 //   Sau mỗi lượt chơi xong từ Màn 6 thì chấm điểm, so với điểm kỳ vọng của đúng bản vừa chơi, rồi xếp lại nhóm.
 // Số liệu ở assets/do-kho: cau-hinh.json (chỉnh được), ky-vong.json (tính theo levels.json và luật bay trong Engine; đổi bản đồ, par hay luật thì phải tính lại. Màn 89 công thức gốc ra 0 vì không tính nút Lùi lại, nên đặt 0,502 theo mô hình có báo kẹt), man-sau.json.
 import Foundation
@@ -8,22 +10,21 @@ enum Nhom: String, Codable, CaseIterable {
     case hoc, pho, gioi
 }
 
-/** Bản của một màn trong một lượt chơi, chốt lúc vào màn: đổi nhóm giữa chừng không đổi bản đang chơi. du: số lượt dư, kv: điểm kỳ vọng. */
+/** Bản của một màn trong một lượt chơi, chốt lúc vào màn: đổi nhóm giữa chừng không đổi bản đang chơi. kv: điểm kỳ vọng. */
 struct BanChoi {
-    let i: Int, map: [String], par: Int, ket: Bool, du: Int, kv: Double, ten: String
-    /** Số sao bù khi lượt dư ít hơn 3: thắng đúng par chạm vẫn 3 sao, mỗi chạm thừa bớt 1 sao như màn thường. */
-    var bu: Int { max(0, 3 - du) }
-    /** Số sao nếu thắng khi còn con lượt: đúng số chạm ít nhất 3 sao, thừa 1 chạm 2 sao, thừa nữa 1 sao. tang: lượt được tặng (không làm tăng sao); lượt mua thêm tính như lượt thường. */
-    func sao(con: Int, tang: Int) -> Int { max(1, min(3, con - tang + bu)) }
+    let i: Int, map: [String], par: Int, ket: Bool, kv: Double, ten: String
+    /** Số lượt dư = 3 sao: ba lượt cuối của thanh lượt, mỗi sao là một lượt thật. */
+    static let DU = 3
+    /** Số sao nếu thắng khi còn con lượt (thắng ở đúng lượt cuối vẫn được 1 sao). Lượt mua hay được tặng là chấm tròn thêm vào, nên không làm sao tắt sớm. */
+    func sao(con: Int) -> Int { max(1, min(BanChoi.DU, con)) }
 }
 
 final class TrinhDo {
     private struct CauHinh: Decodable {
         struct Nguong: Decodable { let a, hocVao, hocRa, gioiVao, gioiRa: Double; let min: Int }
-        struct Nhip: Decodable { let tu_man: Int, vi_tri: [Int], du: Int, nhom: [Nhom] }
-        let du_sau, du_sau_pho: Int, nguong: Nguong, nhip: Nhip
+        let nguong: Nguong
     }
-    private struct KyVong: Decodable { let goc: [Double], kho0, kho1, sau, sauPho, nhip: [String: Double] }
+    private struct KyVong: Decodable { let goc: [Double], sau: [String: Double] }
     private struct ManSau: Decodable { let map: [String], par, ket: Int }
     private struct SoLieu { let ch: CauHinh, kv: KyVong, sau: [String: ManSau] }
 
@@ -56,23 +57,14 @@ final class TrinhDo {
 
     // ---------- bản chơi ----------
     static func kho(_ i: Int) -> Bool { i >= 9 && i < 100 && (i + 1) % 5 == 0 }
-    func laNhip(_ i: Int) -> Bool {
-        guard let n = sl?.ch.nhip, i + 1 >= n.tu_man, !TrinhDo.kho(i) else { return false }
-        return n.vi_tri.contains((i + 1 - 10) % 5)
-    }
     /** Bản sẽ chơi ở màn i theo nhóm lúc này. Gọi mỗi lần bắt đầu lượt chơi rồi giữ nguyên tới hết lượt. */
     func chot(_ i: Int) -> BanChoi {
-        let b = levels[i], g = nhom, k = String(i)
-        func goc(_ du: Int, _ kv: Double?, _ ten: String) -> BanChoi { BanChoi(i: i, map: b.map, par: b.par, ket: b.ket, du: du, kv: kv ?? 0, ten: ten) }
-        guard let s = sl else { return goc(3, nil, "thường") }
-        if !TrinhDo.kho(i) {
-            if laNhip(i) && s.ch.nhip.nhom.contains(g) { return goc(s.ch.nhip.du, s.kv.nhip[k], "nhịp +\(s.ch.nhip.du)") }
-            return goc(3, i < s.kv.goc.count ? s.kv.goc[i] : nil, "thường")
+        let b = levels[i], k = String(i)
+        // Màn 30, 40, 70, 90 không có bản sâu: mọi nhóm chơi bản gốc
+        if TrinhDo.kho(i), nhom != .hoc, let m = sl?.sau[k] {
+            return BanChoi(i: i, map: m.map, par: m.par, ket: m.ket == 1, kv: sl?.kv.sau[k] ?? 0, ten: "sâu")
         }
-        if g == .hoc { return goc(1, s.kv.kho1[k], "gốc +1") }
-        guard let m = s.sau[k] else { return goc(0, s.kv.kho0[k], "gốc +0") }   // Màn 30, 40, 70, 90
-        let du = g == .gioi ? s.ch.du_sau : s.ch.du_sau_pho
-        return BanChoi(i: i, map: m.map, par: m.par, ket: m.ket == 1, du: du, kv: (g == .gioi ? s.kv.sau : s.kv.sauPho)[k] ?? 0, ten: "sâu +\(du)")
+        return BanChoi(i: i, map: b.map, par: b.par, ket: b.ket, kv: sl?.kv.goc[safe: i] ?? 0, ten: TrinhDo.kho(i) ? "gốc" : "thường")
     }
 
     // ---------- chấm ----------

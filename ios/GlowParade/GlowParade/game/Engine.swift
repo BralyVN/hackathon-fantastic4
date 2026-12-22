@@ -1,6 +1,7 @@
 // Luật chơi thuần (không vẽ), chuyển từ game/Engine.kt của app Android (vốn chuyển từ engine.js bản web base 6).
 // Giữ đúng từng bước để màn chơi, số chạm ít nhất (par) và gợi ý giống bản Android, trừ một luật iOS sửa ngày 22/12:
-// một đàn về nhà, trộn hay tách màu không còn tắt đèn mà đàn khác cùng màu đang bay tới (xem tatDen). Màn 29, 30, 39, 49, 50 vì thế ít hơn 1 chạm.
+// một đàn về nhà, trộn hay tách màu không còn tắt đèn mà đàn khác cùng màu đang bay tới (xem tatDen). Màn 15, 29, 30, 39, 49, 50 vì thế ít hơn 1 chạm; Màn 40 dời một đèn cho giải được.
+// Và một luật iOS sửa ngày 23/12: hai đường dài bằng nhau mà một đường có đàn đứng chắn thì đi đường trống (xem oToi); số chạm ít nhất không màn nào đổi.
 //
 // Ô trong bản đồ:
 //   # tường · . lối đi · E cửa nhà · X mạng nhện · r g b y o p đèn · R G B Y O P đàn
@@ -219,11 +220,44 @@ enum Engine {
         if L.lamps[j].nen { S.u |= (1 << j) }
         if L.hanMax > 0 {
             S.k = min(L.hanMax, S.k + 1)
-            for (i, l) in L.lamps.enumerated() where i != j && l.han > 0 && S.k >= l.han { S.on &= ~(1 << i) }
+            // đèn hẹn giờ vừa hết lượt: tắt, trừ khi đang có đàn bay tới (bay nốt rồi step mới tắt)
+            for (i, l) in L.lamps.enumerated() where i != j && l.han > 0 && S.k >= l.han && !S.s.contains(where: { $0.st == St.MAZE && $0.q == l.c && $0.n >= 0 }) { S.on &= ~(1 << i) }
         }
         return true
     }
 
+    /** Ô c đang có đàn khác đứng chắn (đàn sắp cất cánh thì không tính), hoặc là cổng đang đóng. */
+    private static func coChan(_ L: Level, _ S: GameState, _ k: Int, _ c: Int) -> Bool {
+        S.s.indices.contains { m in m != k && S.s[m].st == St.MAZE && S.s[m].n < 0 && S.s[m].c == c && !(dangBay(L, S, m) && S.s[m].wait == 0) } || L.cong[c] && !moCong(L, S)
+    }
+    /** Đàn màu q tới ô c thì đường bay hết ở đó: mắc mạng, về nhà, hoặc vào hoa ghép / hoa tách. */
+    private static func hetDuong(_ L: Level, _ S: GameState, _ c: Int, _ q: Int) -> Bool { L.web[c] || c == L.front || don(L, S, c, q) || tach(L.flo[c], q) }
+
+    /**
+     Ô kế tiếp của đàn k khi bay từ ô c tới đèn j. Luôn theo đường ngắn nhất. Có nhiều đường dài bằng nhau thì theo thứ tự hướng như trước,
+     trừ khi đường đó đang có đàn đứng chắn mà một đường khác dài bằng lại trống hẳn thì đi đường trống (anh Khải thấy ở Màn 10, 23/12/2026).
+     Đường khác dài hơn thì không tính: đàn vẫn đứng đợi, luật nhường đường giữ nguyên.
+     */
+    static func oToi(_ L: Level, _ S: GameState, _ k: Int, _ j: Int, _ c: Int) -> Int {
+        let md = L.go[j][c], d = L.dist[j], q = S.s[k].q
+        if md < 0 { return md }
+        var x = md
+        while !coChan(L, S, k, x) {
+            if d[x] == 0 || hetDuong(L, S, x, q) { return md }
+            x = L.go[j][x]
+        }
+        var nho = [Int: Bool]()
+        func trong(_ i: Int) -> Bool {   // từ ô i tới đèn còn một đường ngắn nhất trống hẳn, không ghé mạng hay hoa
+            if coChan(L, S, k, i) { return false }
+            if d[i] == 0 || i == L.front { return true }
+            if hetDuong(L, S, i, q) { return false }
+            if let v = nho[i] { return v }
+            let v = L.nb[i].contains { d[$0] >= 0 && d[$0] == d[i] - 1 && trong($0) }
+            nho[i] = v
+            return v
+        }
+        return L.nb[c].first { d[$0] >= 0 && d[$0] == d[c] - 1 && trong($0) } ?? md
+    }
     private static func busy(_ S: GameState, _ k: Int, _ c: Int) -> Bool {
         for m in S.s.indices {
             let o = S.s[m]
@@ -235,9 +269,15 @@ enum Engine {
     /** Cổng mở khi có đàn đứng trên nút. */
     static func moCong(_ L: Level, _ S: GameState) -> Bool { S.s.contains { $0.st == St.MAZE && $0.c >= 0 && L.nut[$0.c] } }
 
-    /** Tắt đèn màu q khi đàn tru đã xong việc ở màu đó. Còn đàn khác cùng màu đang bay (hay đang chờ đường) thì đèn vẫn sáng cho nó bay nốt, như đèn hẹn giờ. */
+    /** Đàn k còn đang trên đường tới một đèn sáng (kể cả đúng nhịp vừa đặt chân vào ô giữa đường, hay đang chờ đường). */
+    static func dangBay(_ L: Level, _ S: GameState, _ k: Int) -> Bool {
+        let j = target(L, S, k)
+        return j >= 0 && (S.s[k].n >= 0 || L.dist[j][S.s[k].c] > 0)
+    }
+
+    /** Tắt đèn màu q khi đàn tru đã xong việc ở màu đó. Còn đàn khác cùng màu đang trên đường tới đèn thì đèn vẫn sáng cho nó bay nốt, như đèn hẹn giờ. */
     private static func tatDen(_ L: Level, _ S: GameState, _ q: Int, tru: Int) {
-        for (k, o) in S.s.enumerated() where k != tru && o.st == St.MAZE && o.q == q && (o.n >= 0 || o.wait > 0) { return }
+        for (k, o) in S.s.enumerated() where k != tru && o.q == q && dangBay(L, S, k) { return }
         S.on &= ~L.mask[q]
     }
 
@@ -292,7 +332,7 @@ enum Engine {
             w.wait = 0
             let j = target(L, S, k)
             if j < 0 || L.dist[j][w.c] == 0 { continue }
-            let n = L.go[j][w.c]
+            let n = oToi(L, S, k, j, w.c)
             if L.cong[n] && !moCong(L, S) { w.wait = 2; continue }
             if busy(S, k, n) { w.wait = 1; continue }
             w.n = n; w.t = 0; mv = true
@@ -340,7 +380,7 @@ enum Engine {
         let mo = moCong(L, S)
         func at(_ q: Int) -> Int { S.s.indices.first { m in m != k && S.s[m].st == St.MAZE && S.s[m].c == q && S.s[m].n < 0 } ?? -1 }
         while L.dist[j][c] > 0 {
-            c = L.go[j][c]; cells.append(c)
+            c = oToi(L, S, k, j, c); cells.append(c)
             if cong < 0 && L.cong[c] && !mo { cong = cells.count - 1 }
             if block < 0 && at(c) >= 0 { block = cells.count - 1 }
             if L.web[c] { end = "web"; break }

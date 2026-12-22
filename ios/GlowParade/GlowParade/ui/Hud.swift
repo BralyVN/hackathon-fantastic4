@@ -230,7 +230,7 @@ final class Huy: UIView {
 }
 
 /** Thanh lượt: khung đồng bo góc; 3 ô đầu là sao, sau đó là các đốm tròn, hết dần từ phải sang trái: hết đốm rồi mới tới sao, như màn dạy.
- *  Số đốm = số chạm ít nhất của bản chơi, nên thắng ở đốm cuối là còn nguyên 3 sao; đi thừa thì mỗi lượt mất một sao. Màn khó ít lượt dư thì có thể thua khi còn sao.
+ *  Số đốm = số chạm ít nhất của bản chơi, nên thắng ở đốm cuối là còn nguyên 3 sao; đi thừa thì mỗi lượt mất một sao. Ba sao luôn là 3 lượt cuối: tắt hết sao là thua.
  *  Sao mọc lên lần lượt khi vào màn, vệt sáng quét qua và lấp lánh mỗi 3,6 s, ô sắp dùng nhịp sáng (meterRise, meterSweep, meterTwinkle, meterFocus của web). */
 final class Luot: UIView {
     var n = 0, c = 0, mat = 0, thang = false
