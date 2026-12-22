@@ -385,7 +385,7 @@ final class GameView: UIView {
     private var led: Bool { levels[li].tay }
     var isTutorial: Bool { led }
     /** Giới hạn lượt chạm (0 = không giới hạn, ở 5 màn dạy luật). */
-    var han: Int { led ? 0 : ban.par + ban.du + them + tang2 }
+    var han: Int { led ? 0 : ban.par + BanChoi.DU + them + tang2 }
     var sparks: Int { han - taps }
     var lostTaps: Int { mat }
     var goiCon: Int { led || Progress.GY_VOHAN ? -1 : progress.conGoi(li) }
@@ -401,7 +401,7 @@ final class GameView: UIView {
 
     /** Số sao: thắng đúng số chạm ít nhất = 3 sao, thừa 1 chạm = 2 sao, thừa nữa = 1 sao, ở mọi bản chơi. Đốm mua thêm tính như đốm thường (F8 của bản Android): dùng hết đốm mua rồi mới bớt sao. */
     func stars() -> Int {
-        if han > 0 { return ban.sao(con: sparks, tang: tang2) }
+        if han > 0 { return ban.sao(con: sparks) }
         let p = ban.par
         let three = p < 8 ? p + 1 : p < 12 ? p + 2 : p + 3
         let two = Int(ceil(Double(p) * 1.6)) + 1
@@ -410,9 +410,9 @@ final class GameView: UIView {
 
     /** Số sao sáng trên thanh lượt: thắng ở lượt này được bấy nhiêu, nên lúc thắng sao không nhảy. Hết lượt mà chưa thắng: 0. */
     func saoHien() -> Int { Engine.won(S) ? stars() : rest && sparks < 1 ? 0 : saoKhi(sparks) }
-    private func saoKhi(_ con: Int) -> Int { ban.sao(con: con, tang: tang2) }
-    /** Số đốm tròn sáng khi còn con lượt: hết đốm (đủ số chạm ít nhất, cộng lượt mua thêm và được tặng) rồi mới tới sao. */
-    private func domKhi(_ con: Int) -> Int { max(0, con - ban.du) }
+    private func saoKhi(_ con: Int) -> Int { ban.sao(con: con) }
+    /** Số đốm tròn sáng khi còn con lượt: hết đốm (số chạm ít nhất, cộng lượt mua thêm và được tặng) rồi mới tới 3 sao là 3 lượt cuối. */
+    private func domKhi(_ con: Int) -> Int { max(0, con - BanChoi.DU) }
     var domHien: Int { domKhi(sparks) }
     /** Tổng số ô đốm tròn của ván. */
     var domTong: Int { domKhi(han) }
@@ -621,6 +621,9 @@ final class GameView: UIView {
     /** tuDong: đàn vướng mạng tự quay về sau 1,7 s thì mất đốm; người chơi bấm Lùi lại trước đó thì được trả đốm (§2.6). */
     private func undo(tuDong: Bool = false) {
         if stack.isEmpty { return }
+        #if DEBUG
+        SoatLoi.shared.daoNguoc += 1
+        #endif
         let mang = Engine.lost(S)
         var u = stack.removeLast()
         // bỏ qua các bước mà đàn đã chắc chắn bay vào mạng nhện
@@ -1403,10 +1406,11 @@ final class GameView: UIView {
     /** -thuLop 1: cứ 1,2 giây bật một đèn (như nút thử "chạm" của web); -thuLop 2: lần lượt bật đèn, lùi, tách, vướng, hết đốm. */
     private var thuT: Double = 0, thuN = 0
     /** -choiDai 1: tự chơi lâu để đo máy. Màn dạy làm theo bài dạy; màn thường tìm lời giải ở luồng riêng rồi chạm, mỗi lượt cách ~0,9 s. */
-    private var daiT: Double = 0, daiTim = false
+    fileprivate var daiT: Double = 0, daiTim = false
     private func tuChoiDai(_ dt: Double) {
         if host?.coThe() ?? false { daiT = 0; return }
-        if UserDefaults.standard.integer(forKey: "choiDai") != 1 { return }   // -choiDai 2: chỉ ghi số đo, không tự chơi
+        if UserDefaults.standard.integer(forKey: "choiDai") == 3 && !coDay { choiNguoi(dt); return }
+        if UserDefaults.standard.integer(forKey: "choiDai") == 2 { return }   // -choiDai 2: chỉ ghi số đo, không tự chơi
         daiT += dt
         if coDay {
             if case let .cham(o)? = buoc(), D.t > 1.0, rest { tap(denO(o)) }
@@ -1429,6 +1433,7 @@ final class GameView: UIView {
     }
     /** -quay: tự chơi cho máy quay video Luật chơi (QuayLuat). */
     private var quayT: Double = -1.6, quayN = 0, quayXong = false
+    private var nguoiCho = 1.0
     private func tuQuay(_ dt: Double) {
         quayT += dt
         cc = nil; bongV.isHidden = true
@@ -1542,6 +1547,9 @@ final class GameView: UIView {
         #endif
         lastTs = l.timestamp
         if bg == nil { dt = 0 }   // nền màn mới chưa xong: màn còn che kín, đồng hồ đứng chờ để hiệu ứng vào màn không chạy mất
+        #if DEBUG
+        if L != nil && SoatLoi.tocDo > 1 { for _ in 1..<SoatLoi.tocDo { update(dt) } }
+        #endif
         if L != nil { update(dt); nhipVe(dt) }
         if let anh = anh, L != nil, tatBan & 32 == 0 {
             let t: CGFloat = calmV ? GameView.T_CALM : CGFloat(time)
@@ -1685,6 +1693,7 @@ final class GameView: UIView {
         #if DEBUG
         if DoDai.bat { tuChoiDai(dt) }
         if QuayLuat.bat { tuQuay(dt) }
+        if SoatLoi.bat { soat(dt) }
         #endif
         // hết đốm sáng mà chưa về hết: mời chơi lại
         if rest && !over && han > 0 && sparks < 1 && !Engine.won(S) {
@@ -2587,7 +2596,7 @@ final class GameView: UIView {
             guard k < dau.count else { return }
             let d = dau[k], air = d.air
             let ax = cx(w.c), ay = cy(w.c), bx = cx(w.n), by = cy(w.n)
-            let next = Engine.target(L, S, k), ra = next < 0 ? -1 : L.go[next][w.n]
+            let next = Engine.target(L, S, k), ra = next < 0 ? -1 : Engine.oToi(L, S, k, next, w.n)
             let tx = ra >= 0 ? cx(ra) : bx, ty = ra >= 0 ? cy(ra) : by
             let lead = CGFloat(max(0, dt - Double(p) * nhayGiay))
             let bay = Bay(k, time)
@@ -2868,7 +2877,7 @@ final class GameView: UIView {
     private func chanBoi(_ k: Int) -> Int {
         let w = S.s[k], j = Engine.target(L, S, k)
         if j < 0 { return -1 }
-        let n = L.go[j][w.c]
+        let n = Engine.oToi(L, S, k, j, w.c)
         return S.s.indices.first { m in m != k && S.s[m].st < 2 && (S.s[m].c == n || S.s[m].n == n) } ?? -1
     }
 
@@ -2895,7 +2904,7 @@ final class GameView: UIView {
             if jam[k] == nil { jam[k] = tt }
             let j0 = jam[k]!, j = Engine.target(L, S, k)
             if j < 0 { continue }
-            let n = L.go[j][w.c], a = CGPoint(x: cx(w.c), y: cy(w.c)), b = CGPoint(x: cx(n), y: cy(n))
+            let n = Engine.oToi(L, S, k, j, w.c), a = CGPoint(x: cx(w.c), y: cy(w.c)), b = CGPoint(x: cx(n), y: cy(n))
             if w.wait == 2 {   // chờ trước cổng đóng: nhích tới chạm cổng, cổng rung nhẹ
                 let t = (tt - j0).truncatingRemainder(dividingBy: 1.8), u = t < 0.45 ? CGFloat(sin(.pi * t / 0.45)) : 0
                 huc[k] = CGPoint(x: (b.x - a.x) * 0.42 * u, y: (b.y - a.y) * 0.42 * u)
@@ -4068,7 +4077,7 @@ final class GameView: UIView {
             r.end = e == L.front ? "exit" : L.web[e] ? "web" : L.flo[e] > 0 && (w.st == St.HOLD || w.st == St.MERGED || w.q != r.c) ? "flo" : e == li ? "lamp" : "wait"
             r.from = diemBay(r.cells[0], A, r.k)
             r.to = r.end == "exit" ? home : diemBay(e, sim, r.k)
-            if r.end == "wait" && r.j >= 0 && w.wait > 0 { r.stop = L.go[r.j][e]; r.gate = w.wait == 2 }
+            if r.end == "wait" && r.j >= 0 && w.wait > 0 { r.stop = Engine.oToi(L, sim, r.k, r.j, e); r.gate = w.wait == 2 }
             // tách đoạn ở chỗ đàn chui qua vòng nấm (hai ô liền nhau trong đường mà không kề nhau)
             var D: [[Int]] = [[]]
             for (n, o) in r.cells.enumerated() {
@@ -4338,6 +4347,91 @@ final class GameView: UIView {
         }
     }
 }
+
+#if DEBUG
+extension GameView {
+    /** -choiDai 3: chơi như người mới. Phần lớn theo đường đúng, còn lại chạm bừa (cả lúc đàn đang bay), lùi, xem gợi ý, chạm đèn không ăn thua. Thua nhiều thì chơi tử tế để qua màn. */
+    fileprivate func choiNguoi(_ dt: Double) {
+        daiT += dt
+        guard daiT > nguoiCho, !daiTim, !over, winT < 0, !Engine.won(S) else { return }
+        daiT = 0
+        let thua = progress.thua(li), bua = thua >= 5 ? 0 : 0.42, so = Double.random(in: 0..<1)
+        nguoiCho = Double.random(in: 0..<1) < 0.3 ? .random(in: 0.05...0.5) : .random(in: 0.5...1.6)
+        let so_ = SoatLoi.shared
+        if so < bua {
+            let co = L.lamps.indices.filter { Engine.can(L, S, $0) }
+            switch Int.random(in: 0..<20) {
+            case 0, 1: if canUndo() { so_.choi.append("lùi"); lui(); host?.hud() }
+            case 2: if progress.conGoi(li) > 0 { so_.choi.append("gợiý"); bamGoiY() }
+            case 3: let j = Int.random(in: 0..<L.lamps.count); so_.choi.append("\(j)?"); tap(j)
+            default: if let j = co.randomElement() { so_.choi.append(rest ? "\(j)" : "\(j)*"); tap(j) }
+            }
+            return
+        }
+        guard rest, hold == nil, !dangPha else { return }
+        daiTim = true
+        let id = loadId, n = taps, Lc = L!, st = S.copy()
+        worker.async { [weak self] in
+            let j = Engine.solve(Lc, st, cap: 60000).path?.first
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.daiTim = false
+                guard id == self.loadId, n == self.taps, self.rest, !self.over else { return }
+                if let j = j { so_.choi.append("\(j)"); self.tap(j) }
+                else if self.canUndo() { so_.choi.append("lùi"); self.lui(); self.host?.hud() }
+                else if let j = Lc.lamps.indices.filter({ Engine.can(Lc, self.S, $0) }).randomElement() { so_.choi.append("\(j)"); self.tap(j) }
+                else { so_.choi.append("chơi lại"); self.restart(); self.host?.hud() }
+            }
+        }
+    }
+
+    /** Một khung của bộ soát (SoatLoi). */
+    fileprivate func soat(_ dt: Double) {
+        let o = SoatLoi.shared
+        if o.id != loadId {
+            o.id = loadId; o.man = li; o.tr = []; o.tNghi = 0; o.tBay = 0; o.tXong = 0; o.daGhi = []; o.choi = []; o.taps = 0; o.saoTruoc = 3; o.soMan += 1
+            o.ghi("vào màn \(li + 1) · \(ban.ten) · ít nhất \(ban.par) · lượt \(han) (mua \(them), tặng \(tang2)) · đã thua \(led ? 0 : progress.thua(li))")
+        }
+        let mau = { (q: Int) -> String in String(COL[q]) }
+        // 1. thanh lượt: số ô sáng phải bằng số lượt còn; sao chỉ tắt khi hết chấm tròn
+        if han > 0 && winT < 0 && !Engine.won(S) {
+            let d = domHien, s = saoHien()
+            if d > 0 && s < 3 { o.loi("sao tắt khi còn chấm tròn", "còn \(sparks) lượt, thanh hiện \(d) chấm + \(s) sao") }
+            if sparks > 0 && d + s != sparks { o.loi("thanh lượt khác số lượt còn", "còn \(sparks), thanh sáng \(d + s) ô") }
+            if domTong + 3 != han { o.loi("tổng ô khác tổng lượt", "tổng \(han), thanh \(domTong + 3) ô") }
+            if sparks > 0 { o.saoTruoc = s }
+        }
+        // 2. đàn đang bay tới đèn mà bị mất đích giữa đường (không phải do lùi)
+        if o.tr.count == S.s.count && o.daoNguoc == 0 {
+            for k in S.s.indices where o.tr[k].dang && S.s[k].st == St.MAZE && S.s[k].q == o.tr[k].q && Engine.target(L, S, k) < 0 && S.s[k].c != L.lamps[o.tr[k].j].i {
+                o.loi("đàn đang bay bị huỷ", "đàn \(k) màu \(mau(S.s[k].q)) dừng ở ô \(S.s[k].c % L.W),\(S.s[k].c / L.W), đích là đèn \(o.tr[k].j)")
+            }
+        }
+        o.daoNguoc = 0
+        o.tr = S.s.indices.map { k in let j = Engine.target(L, S, k); return (S.s[k].st, S.s[k].q, j, j >= 0 && (S.s[k].n >= 0 || L.dist[j][S.s[k].c] > 0)) }
+        // 3. kẹt nhịp: bay mãi không dừng, thắng hoặc thua mà thẻ không hiện
+        o.tBay = rest || over || winT >= 0 ? 0 : o.tBay + dt
+        if o.tBay > 25 { o.loi("bay mãi không dừng", "\(Engine.key(S))") }
+        let xong = Engine.won(S) || over && !Engine.lost(S)
+        o.tXong = xong && !(host?.coThe() ?? false) ? o.tXong + dt : 0
+        if o.tXong > 9 * Double(SoatLoi.tocDo) { o.loi(Engine.won(S) ? "thắng mà không hiện thẻ" : "thua mà không hiện thẻ", "\(Engine.key(S))") }
+        // 4. chỗ đứng trên hình lúc đã dừng: trong lối đi, không trùng đàn khác, không trùng đèn
+        if o.taps != taps * 100 + stack.count { o.taps = taps * 100 + stack.count; o.tNghi = 0 }   // vừa chạm hoặc vừa lùi: chờ hình ổn định lại
+        o.tNghi = rest && !dangPha && winT < 0 && chia == nil && huc.isEmpty && !Engine.lost(S) ? o.tNghi + dt : 0
+        if o.tNghi > 0.8 && !over {
+            let co = S.s.indices.filter { S.s[$0].st == St.MAZE || S.s[$0].st == St.HOLD }
+            for k in co {
+                let p = CGPoint(x: dau[k].x, y: dau[k].y), w = S.s[k]
+                if hypot(p.x - cx(w.c), p.y - cy(w.c)) > 0.6 { o.loi("đàn đứng lệch ô", String(format: "đàn %d màu %@ ở %.2f,%.2f, ô %.1f,%.1f", k, mau(w.q), p.x, p.y, cx(w.c), cy(w.c))) }
+                for m in co where m > k && hypot(dau[m].x - p.x, dau[m].y - p.y) < 0.34 { o.loi("hai đàn chồng lên nhau", "đàn \(k) \(mau(w.q)) trạng thái \(w.st) và \(m) \(mau(S.s[m].q)) trạng thái \(S.s[m].st), hoa \(L.flo[w.c])") }
+                for (j, l) in L.lamps.enumerated() { let b = lampBody(l); if hypot(b.x - p.x, b.y - p.y) < 0.36 { o.loi("đàn chồng lên đèn", String(format: "đàn %d màu %@ và đèn %d màu %@, cách %.2f ô", k, mau(w.q), j, mau(l.c), hypot(b.x - p.x, b.y - p.y))) } }
+            }
+        }
+        o.soatUI += dt
+        if o.soatUI > 0.7, let w = window { o.soatUI = 0; o.giaoDien(w) }
+    }
+}
+#endif
 
 extension UIImage {
     /** Vẽ ảnh vào khung r bằng CoreGraphics. UIImage.draw(in:) bỏ qua khung rộng hoặc cao dưới khoảng nửa đơn vị,

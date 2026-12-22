@@ -465,10 +465,10 @@ final class GardenScreen: UIView, UIScrollViewDelegate {
         y += dp(46)
         if !sdsCuon.isHidden {
             y += dp(12)
-            sdsCuon.frame = CGRect(x: pad - dp(2), y: y, width: W - 2 * pad + dp(4), height: dp(150))
-            var x = dp(2)
+            sdsCuon.frame = CGRect(x: 0, y: y, width: W, height: dp(150))   // chạy hết mép màn, không cắt ngang thẻ ở giữa chừng
+            var x = pad
             for v in sds { v.frame = CGRect(x: x, y: dp(3), width: dp(104), height: dp(144)); x += dp(112) }
-            sdsCuon.contentSize = CGSize(width: x, height: dp(150))
+            sdsCuon.contentSize = CGSize(width: x - dp(8) + pad, height: dp(150))
             y += dp(150)
         }
         if !sdat.isHidden {

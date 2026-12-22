@@ -655,7 +655,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         // thắng màn cuối: thẻ "Sắp ra mắt" thay cho thẻ thắng
         if i >= levels.count - 1 {
             #if DEBUG
-            if DoDai.bat { after(7) { [weak self] in self?.daiSang(i) } }
+            if DoDai.bat { after(7 / Double(SoatLoi.tocDo)) { [weak self] in self?.daiSang(i) } }
             #endif
             showCard(Cards.sapRaMat(app: self, n: levels.count, coQuyen: tbQuyen, veVuon: { [weak self] in Do.su("coming_soon_action", ["action": "garden"]); self?.vuonNguon = "win_card"; self?.openGarden(thap: thap) }))
             Do.man("coming_soon"); Do.su("coming_soon_shown", ["level": levels.count, "notif_on": tbQuyen])
@@ -676,7 +676,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         datCanhThang(stars)
         nauTruoc(i + 1)
         #if DEBUG
-        if DoDai.bat { after(7) { [weak self] in if self?.game.li == i { self?.daiSang(i) } } }
+        if DoDai.bat { after(7 / Double(SoatLoi.tocDo)) { [weak self] in if self?.game.li == i { self?.daiSang(i) } } }
         #endif
     }
 
