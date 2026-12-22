@@ -24,6 +24,7 @@ final class CanhThang: UIView {
     private var cong: CongXoay?
     private static let warm = GameView.radial(UIColor(255, 196, 110), 160).cgImage
     private let truoc = Ve()                 // hạt sáng ở cây, quầng nhà, đom đóm, chùm sao (chỉ phần trên chân trời)
+    private let loeL = CAGradientLayer()     // ánh sáng loé từ cửa lúc mở cảnh
     private let bui = [Ve(), Ve()]           // bụi đèn bay lên ở hai mép, dải hẹp
     /** Gọi khi cảnh bị gỡ ra (thẻ đóng): trả lại bàn chơi và thanh trên/dưới đã ẩn. */
     var khiGo: (() -> Void)?
@@ -67,6 +68,12 @@ final class CanhThang: UIView {
         for v in bui { addSubview(v) }
         for l in quangNha { layer.addSublayer(l) }
         addSubview(truoc)
+        let bl: [Int: [String]] = [0: ["#161e54", "#101632", "#7776bd"], 2: ["#103159", "#0c1739", "#4796be"], 4: ["#46245e", "#200f37", "#ce729c"], 6: ["#302b67", "#131634", "#887cd4"], 8: ["#482243", "#1b122e", "#d17663"]]
+        let c = bl[realm] ?? bl[0]!
+        loeL.type = .radial; loeL.opacity = 0
+        loeL.colors = ["#ffdf98", "#eda976", c[2], c[0], c[1], c[1]].map { DuongTG.hx($0) }
+        loeL.locations = [0, 0.095, 0.29, 0.68, 1, 1.3].map { NSNumber(value: $0 / 1.3) }   // kéo dài màu cuối ra ngoài cho phủ hết góc
+        layer.addSublayer(loeL)
         troiDong.ve = { [weak self] g in self?.veTroiDong(g) }
         truoc.ve = { [weak self] g in self?.veTruoc(g) }
         bui[0].ve = { [weak self] g in self?.veBui(g, 1) }
@@ -116,9 +123,8 @@ final class CanhThang: UIView {
         key = k; W = w; H = h; top = tp; r = min(W / 390, top / 370)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         troiL.frame = CGRect(x: 0, y: 0, width: W, height: top + 1)
-        troiL.contents = veTroi()?.cgImage
         datL.frame = bounds
-        datL.contents = veDat()?.cgImage
+        loeL.frame = CGRect(x: 0, y: 0, width: W, height: min(H, top + 40 * r))
         dungCong()
         troiDong.frame = CGRect(x: 0, y: 0, width: W, height: top)
         truoc.frame = CGRect(x: 0, y: 0, width: W, height: min(H, top + 40 * r))
@@ -129,7 +135,34 @@ final class CanhThang: UIView {
         doBake += 1
         #endif
         CATransaction.commit()
-        capNhat()
+        // hai ảnh lớn vẽ song song ở luồng phụ; xong cả hai mới gắn vào và cho cảnh chạy (lớp sáng ToaNang giữ kín tới lúc đó)
+        lanNen += 1
+        let lan = lanNen, nen = NenThang(kit: kit, realm: realm, W: W, H: H, top: top, r: r)
+        let nhom = DispatchGroup(), q = DispatchQueue.global(qos: .userInteractive)
+        var troi: CGImage?, dat: CGImage?
+        q.async(group: nhom) { troi = nen.veTroi() }
+        q.async(group: nhom) { dat = nen.veDat() }
+        nhom.notify(queue: .main) { [weak self] in
+            guard let s = self, s.lanNen == lan else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            s.troiL.contents = troi; s.datL.contents = dat
+            s.sanSang = true
+            s.capNhat()
+            CATransaction.commit()
+        }
+    }
+    /** Nền vẽ sẵn đã lên hình; trước đó đồng hồ của cảnh đứng chờ. */
+    private(set) var sanSang = false
+    private var lanNen = 0
+
+    /** Gọi ngay khi đàn cuối về nhà, còn 1,4 giây mới tới cảnh thắng: chuẩn bị trước ở luồng phụ mọi ảnh dùng chung. */
+    static func hamNong(kit: Kit, li: Int) {
+        let realm = Theme.so(li)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = (warm, quat0, quat1); CongXoay.hamNong()
+            for c in ["#ffad55", "#ffb443", "#ffbf45"] { _ = quang(c, 256) }
+            NenThang.nhuomSan(kit, realm)
+        }
     }
 
     // ---------- nhịp khung hình ----------
@@ -141,6 +174,7 @@ final class CanhThang: UIView {
     #endif
 
     fileprivate func tick(_ l: CADisplayLink) {
+        if !sanSang { last = 0; if key.isEmpty || abs(dinhThe() - top) > 1 { key = ""; datLai() }; return }
         if last > 0 { t += CGFloat(min(0.08, max(0, l.timestamp - last))) }
         #if DEBUG
         if last > 0 && t > 1 && !daGhi {
@@ -174,146 +208,17 @@ final class CanhThang: UIView {
         let u = r * 83 * (0.966 + 0.034 * k), y = top + 4 * r
         dat(quangNha[0], W / 2, y - u, 2.05 * u, (0.43 + 0.35 * warmth) * k * 0.5)
         dat(quangNha[1], W / 2, y - 0.64 * u, (0.71 + 0.55 * warmth) * u, (0.21 + 0.48 * warmth + 0.036 * sin(t * 3)) * 0.5)
+        // ánh sáng loé từ cửa (thay cho lớp bloom64 của bản web): để GPU tô, tô bằng CPU kín màn hình thì XS tụt còn 40 khung/giây
+        let p = t / 0.57, che = calm || p >= 1 ? 0 : 1 - smooth(p / 0.68)
+        loeL.isHidden = che <= 0.01
+        if che > 0.01 {
+            let span = hypot(W * 0.53, H * 0.65) * 1.3, w = max(1, loeL.bounds.width), h = max(1, loeL.bounds.height), oy = y - 0.6 * u
+            loeL.opacity = Float(che * che)
+            loeL.startPoint = CGPoint(x: 0.5, y: oy / h); loeL.endPoint = CGPoint(x: 0.5 + span / w, y: (oy + span) / h)
+        }
         CATransaction.commit()
         if thuTat & 2 == 0 { troiDong.setNeedsDisplay(); truoc.setNeedsDisplay(); bui.forEach { $0.setNeedsDisplay() } }
         if thuTat & 1 != 0 { the?.isHidden = true }
-    }
-
-    // ---------- vẽ sẵn ----------
-    private static let PAL: [Int: [String]] = [
-        0: ["#080e30", "#162664", "#483e92", "#90609a", "#f0a378"],
-        2: ["#050f33", "#0c386c", "#267da2", "#6fbabc", "#ffd39b"],
-        4: ["#170e3b", "#442573", "#914993", "#cd75ac", "#ffd1b3"],
-        6: ["#070f34", "#132557", "#2c567a", "#3d989c", "#ccedc0"],
-        8: ["#150e37", "#382961", "#834578", "#d97065", "#ffc465"]]
-    private static let LAND: [Int: [String]] = [
-        0: ["#447869", "#214652", "#14263a", "#090e24"],
-        2: ["#50899b", "#144663", "#102c4b", "#080f27"],
-        4: ["#a45e90", "#622e61", "#381c43", "#180e2b"],
-        6: ["#7172a2", "#373865", "#202041", "#0c112a"],
-        8: ["#ae6251", "#6b3548", "#341c37", "#1d112b"]]
-
-    private func renderer(_ w: CGFloat, _ h: CGFloat) -> UIGraphicsImageRenderer {
-        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
-        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f)
-    }
-
-    /** victorySky.paint: nền trời theo thế giới, ba vùng mù, hai dải mây, trăng, ba lớp đồi. */
-    private func veTroi() -> UIImage? {
-        let h = top
-        return renderer(W, h + 1).image { c in
-            let g = c.cgContext
-            linFill(g, CGRect(x: 0, y: 0, width: W, height: h + 1), CGPoint(x: 0, y: 0), CGPoint(x: 0, y: h), CanhThang.PAL[realm] ?? CanhThang.PAL[0]!)
-            func haze(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ b: CGFloat, _ c: String) {
-                g.saveGState(); g.translateBy(x: x, y: y); g.scaleBy(x: w, y: b)
-                g.drawRadialGradient(grad([c + "88", c + "35", c + "00"]), startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
-                g.restoreGState()
-            }
-            haze(0.28 * W, h * 0.4, W * 0.64, h * 0.48, "#284fbf")
-            haze(0.74 * W, h * 0.47, W * 0.43, h * 0.44, "#893dba")
-            haze(0.51 * W, h * 0.78, W * 0.6, h * 0.37, "#ffbe77")
-            // hai dải mây xa ánh sáng mờ
-            for side in [0, 1] {
-                g.saveGState(); g.translateBy(x: CGFloat(side) * W, y: h * (side == 1 ? 0.52 : 0.46)); g.scaleBy(x: side == 1 ? -r : r, y: r)
-                for j in 0..<2 {
-                    g.saveGState(); g.translateBy(x: CGFloat(j) * 24, y: CGFloat(j) * 74); g.scaleBy(x: j == 1 ? 0.85 : 1, y: 1)
-                    let p = CGMutablePath()
-                    p.move(to: CGPoint(x: -42, y: -18))
-                    p.addCurve(to: CGPoint(x: 34, y: -18), control1: CGPoint(x: -30, y: -45), control2: CGPoint(x: 17, y: -48))
-                    p.addCurve(to: CGPoint(x: 76, y: -6), control1: CGPoint(x: 46, y: -29), control2: CGPoint(x: 72, y: -23))
-                    p.addCurve(to: CGPoint(x: 135, y: 7), control1: CGPoint(x: 91, y: -9), control2: CGPoint(x: 101, y: 1))
-                    p.addLine(to: CGPoint(x: 135, y: 28)); p.addLine(to: CGPoint(x: -35, y: 28)); p.closeSubpath()
-                    g.addPath(p); g.clip()
-                    g.drawLinearGradient(grad(["#e0c3ff45", "#acacf91c", "#6868ce00"]), start: CGPoint(x: 0, y: -39), end: CGPoint(x: 0, y: 26), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                    g.restoreGState()
-                }
-                g.restoreGState()
-            }
-            // trăng lưỡi liềm
-            let mx = 0.878 * W, my = h * 0.119, moon = min(15 * r, h * 0.045)
-            shine(g, mx, my, moon * 4.4, "#89c9ff", 0.54)
-            shine(g, mx, my, moon * 2.5, "#ffe6ac", 0.32)
-            g.saveGState(); g.translateBy(x: mx, y: my); g.rotate(by: -0.44); g.scaleBy(x: moon, y: moon)
-            let m = UIBezierPath(arcCenter: .zero, radius: 1, startAngle: -1.14, endAngle: 1.14, clockwise: false)
-            m.addCurve(to: CGPoint(x: cos(1.14), y: -sin(1.14)), controlPoint1: CGPoint(x: -0.43, y: 0.59), controlPoint2: CGPoint(x: -0.43, y: -0.59))
-            g.addPath(m.cgPath); g.clip()
-            g.drawLinearGradient(grad(["#fffde5", "#fff2c8", "#ffda83"]), start: CGPoint(x: -0.6, y: -1), end: CGPoint(x: 0.45, y: 1), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-            g.restoreGState()
-            // ba lớp đồi
-            for layer in 0..<3 {
-                let z = h - CGFloat(116 - 25 * layer) * r
-                let p = CGMutablePath(); p.move(to: CGPoint(x: 0, y: h + 1))
-                var x: CGFloat = 0
-                while x <= W + 2 {
-                    let q = x / W
-                    p.addLine(to: CGPoint(x: x, y: z + r * (13 * sin(q * 11 + CGFloat(layer) * 3.5) + 9 * sin(q * 5 - 0.6) + 40 * sin(q * .pi))))
-                    x += 2
-                }
-                p.addLine(to: CGPoint(x: W, y: h + 1)); p.closeSubpath()
-                g.saveGState(); g.addPath(p); g.clip()
-                g.drawLinearGradient(grad([["#523d82", "#313968", "#163755"][layer], "#192f55"]), start: CGPoint(x: 0, y: z - 12 * r), end: CGPoint(x: 0, y: h), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                g.restoreGState()
-            }
-        }
-    }
-
-    /** Mặt đất phủ từ chân trời xuống đáy, vũng sáng trước cửa, rặng cây hai bên, nhà. */
-    private func veDat() -> UIImage? {
-        renderer(W, H).image { c in
-            let g = c.cgContext
-            let land = CanhThang.LAND[realm] ?? CanhThang.LAND[0]!
-            let span = H - top + 48 * r
-            let locs: [CGFloat] = [0, 32 * r / span, 48 * r / span, min(0.95, (48 * r + (H - top) * 0.39) / span), 1]
-            let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [land[0] + "00", land[0] + "85", land[1], land[2], land[3]].map { DuongTG.hx($0) } as CFArray, locations: locs)!
-            g.saveGState(); g.clip(to: CGRect(x: 0, y: top - 48 * r, width: W, height: span))
-            g.drawLinearGradient(gr, start: CGPoint(x: 0, y: top - 48 * r), end: CGPoint(x: 0, y: H), options: [])
-            g.restoreGState()
-            let x = W / 2
-            // vũng sáng ấm trước cửa
-            g.saveGState(); g.translateBy(x: x, y: top); g.scaleBy(x: 1, y: 0.32)
-            let pool = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: ["#ffbd607a", "#ffc46c25", "#ffb76300"].map { DuongTG.hx($0) } as CFArray, locations: [0, 0.54, 1])!
-            g.drawRadialGradient(pool, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: W * 0.58, options: [])
-            g.restoreGState()
-            UIGraphicsPushContext(g)
-            let u = r * 83
-            if realm == 0 {
-                // winGrove8: rặng bụi xanh hai bên nhà
-                for side: CGFloat in [-1, 1] {
-                    func at(_ id: String, _ dx: CGFloat, _ dy: CGFloat, _ h: CGFloat, _ rgb: [CGFloat]) {
-                        dung(id, x + side * dx * r, top + dy * r, h * r, mirror: false, tint: rgb)
-                    }
-                    for n in 0..<5 { at("c1_0", 110 + CGFloat(n) * 51, 8, 84 + 21 * sin(CGFloat(n) * 3 + side), [0.34, 0.55, 0.66]) }
-                }
-            }
-            veDoTrangTri(g, x)
-            // nhà: chân ngay mép trên thẻ
-            let nk = Theme.nha(realm), rt = kit.ratio(nk)
-            dung(nk, x, top + 4 * r + 0.05 * u, 2.45 / (rt > 0 ? rt : 1) * u, mirror: false, tint: [0.92, 0.90, 1])
-            UIGraphicsPopContext()
-        }
-    }
-
-    /** Bộ đồ hai bên nhà bản 22/12 (rewardProps25): [ảnh, lệch ngang, lệch dọc, cao, nhuộm], đơn vị 1/83 ô. */
-    private static let DO: [Int: [(String, CGFloat, CGFloat, CGFloat, [CGFloat])]] = [
-        0: [("c1_0", -95, 9, 44, [0.16, 0.4, 0.79]), ("c1_0", 95, 9, 38, [0.15, 0.38, 0.78]), ("c1_6", -157, 6, 68, [0.29, 0.62, 0.95]), ("c1_3", -174, 5, 24, [0.52, 0.66, 0.86]),
-            ("c1_4", -120, 3, 49, [0.91, 0.82, 1]), ("c1_6", 130, 7, 60, [0.34, 0.65, 0.98]), ("c1_4", 169, 3, 41, [0.81, 0.78, 1]), ("c1_3", 110, 5, 22, [0.64, 0.76, 0.94])],
-        2: [("world2_1", -148, 5, 66, [0.88, 0.88, 1]), ("world2_2", -113, 1, 24, [1, 0.9, 0.89]), ("world2_1", 164, 6, 47, [0.73, 0.79, 0.93]), ("world2_2", 128, 3, 43, [1, 0.97, 0.95])],
-        4: [("world4_0", -152, 4, 84, [0.81, 0.76, 0.93]), ("world4_2", -114, 2, 36, [1, 0.85, 0.96]), ("world4_1", 147, 4, 65, [0.97, 0.87, 0.98]), ("world4_2", 103, 3, 28, [0.93, 0.84, 0.94])],
-        6: [("world6_0", -146, 4, 95, [0.79, 0.85, 1]), ("world6_2", -109, 3, 36, [0.77, 0.94, 1]), ("world6_1", 145, 5, 57, [0.76, 0.79, 0.96]), ("world6_2", 111, 2, 39, [0.9, 1, 1])],
-        8: [("world8_1", -147, 4, 74, [0.91, 0.83, 0.82]), ("world8_2", 144, 4, 63, [0.95, 0.84, 0.89])]
-    ]
-    /** drawRewardProps25: màn rộng thì dãn ra tới 1,22 lần; mỗi món có bóng đất mềm; bên phải lật gương. */
-    private func veDoTrangTri(_ g: CGContext, _ x: CGFloat) {
-        let rong = max(1, min(1.22, (W / r / 2 - 95) / 100))
-        let bong = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [1, 0.79, 0.38, 0.07, 0].map { UIColor(red: 10 / 255, green: 7 / 255, blue: 28 / 255, alpha: $0 * 0.53).cgColor } as CFArray, locations: [0, 0.28, 0.54, 0.82, 1])!
-        for side: CGFloat in [-1, 1] {
-            for (id, dx, dy, h, rgb) in CanhThang.DO[realm] ?? [] where (dx < 0) == (side < 0) {
-                let at = x + side * (95 + (abs(dx) - 95) * rong) * r
-                g.saveGState(); g.translateBy(x: at, y: top + (dy - 4) * r); g.scaleBy(x: kit.ratio(id) * h * 0.57 * r, y: h * 0.16 * r)
-                g.drawRadialGradient(bong, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: []); g.restoreGState()
-                dung(id, at, top + dy * r, h * r, mirror: side > 0, tint: rgb)
-            }
-        }
     }
 
     /** veNha của web trên nhà vẽ sẵn: hai cửa sổ ấm và cổng xoáy, đặt theo đúng chỗ ảnh nhà trong nền. */
@@ -339,18 +244,6 @@ final class CanhThang: UIView {
             c.setAffineTransform(CGAffineTransform(scaleX: 0.765, y: 0.9))
         }
         nhaL.addSublayer(c); cong = c
-    }
-
-    private var nhuom: [String: UIImage] = [:]
-    /** dung của bản web: ảnh k đứng chân tại (x, y), cao h, nhuộm nhân màu. */
-    private func dung(_ k: String, _ x: CGFloat, _ y: CGFloat, _ h: CGFloat, mirror: Bool, tint: [CGFloat]) {
-        let key = "\(k)|\(tint)"
-        let im: UIImage? = nhuom[key] ?? kit.img(k).map { let i = $0.multiplied(.mul(tint)); nhuom[key] = i; return i }
-        guard let img = im, let g = UIGraphicsGetCurrentContext() else { return }
-        let w = h * kit.ratio(k), ax = kit.anchorX(k)
-        g.saveGState(); g.translateBy(x: x, y: y); if mirror { g.scaleBy(x: -1, y: 1) }
-        img.draw(in: CGRect(x: -w * ax, y: -h, width: w, height: h))
-        g.restoreGState()
     }
 
     // ---------- vẽ mỗi khung hình ----------
@@ -388,7 +281,7 @@ final class CanhThang: UIView {
                 p.addQuadCurve(to: CGPoint(x: x + W * 0.28, y: y - top * (0.02 + 0.22 * u)), control: CGPoint(x: x + W * 0.1, y: y - top * (0.016 + 0.085 * u)))
                 g.saveGState(); g.setAlpha(al)
                 g.addPath(p); g.setLineWidth(1.7 * r); g.setLineCap(.round); g.replacePathWithStrokedPath(); g.clip()
-                g.drawLinearGradient(grad(["#fffad6", "#a8e6ffa1", "#9acaeb00"]), start: CGPoint(x: x, y: y), end: CGPoint(x: x + 0.25 * W, y: y - 0.09 * top), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                g.drawLinearGradient(CanhThang.grad(["#fffad6", "#a8e6ffa1", "#9acaeb00"]), start: CGPoint(x: x, y: y), end: CGPoint(x: x + 0.25 * W, y: y - 0.09 * top), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
                 g.restoreGState()
                 shine(g, x, y, 11 * r, "#bdeaff", 0.85 * al)
                 glint(g, x, y, 2.5 * r, "#fffde9", al)
@@ -450,19 +343,6 @@ final class CanhThang: UIView {
                 let a = -3.23 + i * 0.271, R = r * (64 + 142 * ease(v)) * (1 + 0.11 * sin(i * 37))
                 glint(g, W / 2 + cos(a) * R, cy + R * sin(a) + 35 * v * v, sin(v * .pi) * 6, "#ffdf85", 1)
                 i += 2
-            }
-        }
-        // ánh sáng loé từ cửa lúc mở cảnh (thay cho lớp bloom64 của bản web)
-        if !calm && t < 0.57 {
-            let p = t / 0.57, cover = 1 - smooth(p / 0.68)
-            if cover > 0.01 {
-                let bl: [Int: [String]] = [0: ["#161e54", "#101632", "#7776bd"], 2: ["#103159", "#0c1739", "#4796be"], 4: ["#46245e", "#200f37", "#ce729c"], 6: ["#302b67", "#131634", "#887cd4"], 8: ["#482243", "#1b122e", "#d17663"]]
-                let c = bl[realm] ?? bl[0]!
-                let span = hypot(W * 0.53, H * 0.65), o = CGPoint(x: x, y: y - 0.6 * u)
-                let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: ["#ffdf98", "#eda976", c[2], c[0], c[1]].map { DuongTG.hx($0) } as CFArray, locations: [0, 0.095, 0.29, 0.68, 1])!
-                g.saveGState(); g.setAlpha(cover * cover)
-                g.drawRadialGradient(gr, startCenter: o, startRadius: 0, endCenter: o, endRadius: span, options: [.drawsAfterEndLocation])
-                g.restoreGState()
             }
         }
     }
@@ -546,36 +426,42 @@ final class CanhThang: UIView {
     }
 
     /** Ảnh quầng tròn vẽ sẵn (shine của bản web): màu c đục .75 ở tâm, .27 ở nửa bán kính, trong suốt ở mép. */
+    private static let khoa = NSLock()   // hai kho dưới được dùng cả ở luồng vẽ sẵn
     private static var quangAnh: [String: CGImage] = [:]
     static func quang(_ c: String, _ px: Int) -> CGImage? {
         let k = "\(c)@\(px)"
-        if let i = quangAnh[k] { return i }
+        khoa.lock(); let co = quangAnh[k]; khoa.unlock()
+        if let i = co { return i }
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false; f.preferredRange = .standard
         let s = CGFloat(px), p = CGPoint(x: s / 2, y: s / 2)
         let i = UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: f).image { ctx in
             let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [c + "bf", c + "45", c + "00"].map { DuongTG.hx($0) } as CFArray, locations: [0, 0.5, 1])!
             ctx.cgContext.drawRadialGradient(gr, startCenter: p, startRadius: 0, endCenter: p, endRadius: s / 2, options: [])
         }.cgImage
-        quangAnh[k] = i; return i
+        khoa.lock(); quangAnh[k] = i; khoa.unlock()
+        return i
     }
 
     // ---------- công cụ vẽ (GP2 của bản web) ----------
     private static let COLS = ["#ff4b4f", "#66ed91", "#42b8ff", "#ffdc45", "#ff902c", "#c87aff"]
     private static var grads: [String: CGGradient] = [:]
-    private func grad(_ cs: [String]) -> CGGradient {
+    fileprivate static func grad(_ cs: [String]) -> CGGradient {
         let k = cs.joined(separator: ",")
-        if let g = CanhThang.grads[k] { return g }
+        khoa.lock(); let co = grads[k]; khoa.unlock()
+        if let g = co { return g }
         let n = cs.count
         let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cs.map { DuongTG.hx($0) } as CFArray, locations: (0..<n).map { CGFloat($0) / CGFloat(max(1, n - 1)) })!
-        CanhThang.grads[k] = g; return g
+        khoa.lock(); grads[k] = g; khoa.unlock()
+        return g
     }
-    private func linFill(_ g: CGContext, _ rect: CGRect, _ a: CGPoint, _ b: CGPoint, _ cs: [String]) {
+    fileprivate static func linFill(_ g: CGContext, _ rect: CGRect, _ a: CGPoint, _ b: CGPoint, _ cs: [String]) {
         g.saveGState(); g.clip(to: rect)
         g.drawLinearGradient(grad(cs), start: a, end: b, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         g.restoreGState()
     }
     /** shine: quầng tròn cộng sáng, màu c ở tâm (độ đục .75) mờ dần ra mép. */
-    private func shine(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ c: String, _ a: CGFloat) {
+    private func shine(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ c: String, _ a: CGFloat) { CanhThang.shine(g, x, y, r, c, a) }
+    fileprivate static func shine(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ c: String, _ a: CGFloat) {
         if a <= 0.004 || r <= 0 { return }
         guard let im = CanhThang.quang(c, r > 24 ? 128 : 48) else { return }
         g.saveGState(); g.setAlpha(min(1, a)); g.setBlendMode(.plusLighter)
@@ -672,6 +558,181 @@ final class CanhThang: UIView {
         return withUnsafeBytes(of: &s.machine) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
     }
     #endif
+}
+
+/**
+ Phần tĩnh của cảnh thắng (trời, mặt đất, cây, nhà). Không đụng tới UIView nên vẽ được ở luồng phụ:
+ vẽ trên luồng chính thì iPhone XS đứng hình 120–170 ms đúng lúc lớp sáng vừa che kín.
+ */
+private final class NenThang {
+    let kit: Kit, realm: Int, W: CGFloat, H: CGFloat, top: CGFloat, r: CGFloat
+    init(kit: Kit, realm: Int, W: CGFloat, H: CGFloat, top: CGFloat, r: CGFloat) { self.kit = kit; self.realm = realm; self.W = W; self.H = H; self.top = top; self.r = r }
+
+    private static let PAL: [Int: [String]] = [
+        0: ["#080e30", "#162664", "#483e92", "#90609a", "#f0a378"],
+        2: ["#050f33", "#0c386c", "#267da2", "#6fbabc", "#ffd39b"],
+        4: ["#170e3b", "#442573", "#914993", "#cd75ac", "#ffd1b3"],
+        6: ["#070f34", "#132557", "#2c567a", "#3d989c", "#ccedc0"],
+        8: ["#150e37", "#382961", "#834578", "#d97065", "#ffc465"]]
+    private static let LAND: [Int: [String]] = [
+        0: ["#447869", "#214652", "#14263a", "#090e24"],
+        2: ["#50899b", "#144663", "#102c4b", "#080f27"],
+        4: ["#a45e90", "#622e61", "#381c43", "#180e2b"],
+        6: ["#7172a2", "#373865", "#202041", "#0c112a"],
+        8: ["#ae6251", "#6b3548", "#341c37", "#1d112b"]]
+
+    private func renderer(_ w: CGFloat, _ h: CGFloat) -> UIGraphicsImageRenderer {
+        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f)
+    }
+
+    /** victorySky.paint: nền trời theo thế giới, ba vùng mù, hai dải mây, trăng, ba lớp đồi. */
+    func veTroi() -> CGImage? {
+        let h = top
+        return renderer(W, h + 1).image { c in
+            let g = c.cgContext
+            CanhThang.linFill(g, CGRect(x: 0, y: 0, width: W, height: h + 1), CGPoint(x: 0, y: 0), CGPoint(x: 0, y: h), NenThang.PAL[realm] ?? NenThang.PAL[0]!)
+            func haze(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ b: CGFloat, _ c: String) {
+                g.saveGState(); g.translateBy(x: x, y: y); g.scaleBy(x: w, y: b)
+                g.drawRadialGradient(CanhThang.grad([c + "88", c + "35", c + "00"]), startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
+                g.restoreGState()
+            }
+            haze(0.28 * W, h * 0.4, W * 0.64, h * 0.48, "#284fbf")
+            haze(0.74 * W, h * 0.47, W * 0.43, h * 0.44, "#893dba")
+            haze(0.51 * W, h * 0.78, W * 0.6, h * 0.37, "#ffbe77")
+            // hai dải mây xa ánh sáng mờ
+            for side in [0, 1] {
+                g.saveGState(); g.translateBy(x: CGFloat(side) * W, y: h * (side == 1 ? 0.52 : 0.46)); g.scaleBy(x: side == 1 ? -r : r, y: r)
+                for j in 0..<2 {
+                    g.saveGState(); g.translateBy(x: CGFloat(j) * 24, y: CGFloat(j) * 74); g.scaleBy(x: j == 1 ? 0.85 : 1, y: 1)
+                    let p = CGMutablePath()
+                    p.move(to: CGPoint(x: -42, y: -18))
+                    p.addCurve(to: CGPoint(x: 34, y: -18), control1: CGPoint(x: -30, y: -45), control2: CGPoint(x: 17, y: -48))
+                    p.addCurve(to: CGPoint(x: 76, y: -6), control1: CGPoint(x: 46, y: -29), control2: CGPoint(x: 72, y: -23))
+                    p.addCurve(to: CGPoint(x: 135, y: 7), control1: CGPoint(x: 91, y: -9), control2: CGPoint(x: 101, y: 1))
+                    p.addLine(to: CGPoint(x: 135, y: 28)); p.addLine(to: CGPoint(x: -35, y: 28)); p.closeSubpath()
+                    g.addPath(p); g.clip()
+                    g.drawLinearGradient(CanhThang.grad(["#e0c3ff45", "#acacf91c", "#6868ce00"]), start: CGPoint(x: 0, y: -39), end: CGPoint(x: 0, y: 26), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    g.restoreGState()
+                }
+                g.restoreGState()
+            }
+            // trăng lưỡi liềm
+            let mx = 0.878 * W, my = h * 0.119, moon = min(15 * r, h * 0.045)
+            CanhThang.shine(g, mx, my, moon * 4.4, "#89c9ff", 0.54)
+            CanhThang.shine(g, mx, my, moon * 2.5, "#ffe6ac", 0.32)
+            g.saveGState(); g.translateBy(x: mx, y: my); g.rotate(by: -0.44); g.scaleBy(x: moon, y: moon)
+            let m = UIBezierPath(arcCenter: .zero, radius: 1, startAngle: -1.14, endAngle: 1.14, clockwise: false)
+            m.addCurve(to: CGPoint(x: cos(1.14), y: -sin(1.14)), controlPoint1: CGPoint(x: -0.43, y: 0.59), controlPoint2: CGPoint(x: -0.43, y: -0.59))
+            g.addPath(m.cgPath); g.clip()
+            g.drawLinearGradient(CanhThang.grad(["#fffde5", "#fff2c8", "#ffda83"]), start: CGPoint(x: -0.6, y: -1), end: CGPoint(x: 0.45, y: 1), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            g.restoreGState()
+            // ba lớp đồi
+            for layer in 0..<3 {
+                let z = h - CGFloat(116 - 25 * layer) * r
+                let p = CGMutablePath(); p.move(to: CGPoint(x: 0, y: h + 1))
+                var x: CGFloat = 0
+                while x <= W + 2 {
+                    let q = x / W
+                    p.addLine(to: CGPoint(x: x, y: z + r * (13 * sin(q * 11 + CGFloat(layer) * 3.5) + 9 * sin(q * 5 - 0.6) + 40 * sin(q * .pi))))
+                    x += 2
+                }
+                p.addLine(to: CGPoint(x: W, y: h + 1)); p.closeSubpath()
+                g.saveGState(); g.addPath(p); g.clip()
+                g.drawLinearGradient(CanhThang.grad([["#523d82", "#313968", "#163755"][layer], "#192f55"]), start: CGPoint(x: 0, y: z - 12 * r), end: CGPoint(x: 0, y: h), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                g.restoreGState()
+            }
+        }.cgImage
+    }
+
+    /** Mặt đất phủ từ chân trời xuống đáy, vũng sáng trước cửa, rặng cây hai bên, nhà. */
+    func veDat() -> CGImage? {
+        renderer(W, H).image { c in
+            let g = c.cgContext
+            let land = NenThang.LAND[realm] ?? NenThang.LAND[0]!
+            let span = H - top + 48 * r
+            let locs: [CGFloat] = [0, 32 * r / span, 48 * r / span, min(0.95, (48 * r + (H - top) * 0.39) / span), 1]
+            let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [land[0] + "00", land[0] + "85", land[1], land[2], land[3]].map { DuongTG.hx($0) } as CFArray, locations: locs)!
+            g.saveGState(); g.clip(to: CGRect(x: 0, y: top - 48 * r, width: W, height: span))
+            g.drawLinearGradient(gr, start: CGPoint(x: 0, y: top - 48 * r), end: CGPoint(x: 0, y: H), options: [])
+            g.restoreGState()
+            let x = W / 2
+            // vũng sáng ấm trước cửa
+            g.saveGState(); g.translateBy(x: x, y: top); g.scaleBy(x: 1, y: 0.32)
+            let pool = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: ["#ffbd607a", "#ffc46c25", "#ffb76300"].map { DuongTG.hx($0) } as CFArray, locations: [0, 0.54, 1])!
+            g.drawRadialGradient(pool, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: W * 0.58, options: [])
+            g.restoreGState()
+            UIGraphicsPushContext(g)
+            let u = r * 83
+            if realm == 0 {
+                // winGrove8: rặng bụi xanh hai bên nhà
+                for side: CGFloat in [-1, 1] {
+                    func at(_ id: String, _ dx: CGFloat, _ dy: CGFloat, _ h: CGFloat, _ rgb: [CGFloat]) {
+                        dung(id, x + side * dx * r, top + dy * r, h * r, mirror: false, tint: rgb)
+                    }
+                    for n in 0..<5 { at("c1_0", 110 + CGFloat(n) * 51, 8, 84 + 21 * sin(CGFloat(n) * 3 + side), NenThang.BUI) }
+                }
+            }
+            veDoTrangTri(g, x)
+            // nhà: chân ngay mép trên thẻ
+            let nk = Theme.nha(realm), rt = kit.ratio(nk)
+            dung(nk, x, top + 4 * r + 0.05 * u, 2.45 / (rt > 0 ? rt : 1) * u, mirror: false, tint: NenThang.NHA)
+            UIGraphicsPopContext()
+        }.cgImage
+    }
+
+    /** Bộ đồ hai bên nhà bản 22/12 (rewardProps25): [ảnh, lệch ngang, lệch dọc, cao, nhuộm], đơn vị 1/83 ô. */
+    private static let DO: [Int: [(String, CGFloat, CGFloat, CGFloat, [CGFloat])]] = [
+        0: [("c1_0", -95, 9, 44, [0.16, 0.4, 0.79]), ("c1_0", 95, 9, 38, [0.15, 0.38, 0.78]), ("c1_6", -157, 6, 68, [0.29, 0.62, 0.95]), ("c1_3", -174, 5, 24, [0.52, 0.66, 0.86]),
+            ("c1_4", -120, 3, 49, [0.91, 0.82, 1]), ("c1_6", 130, 7, 60, [0.34, 0.65, 0.98]), ("c1_4", 169, 3, 41, [0.81, 0.78, 1]), ("c1_3", 110, 5, 22, [0.64, 0.76, 0.94])],
+        2: [("world2_1", -148, 5, 66, [0.88, 0.88, 1]), ("world2_2", -113, 1, 24, [1, 0.9, 0.89]), ("world2_1", 164, 6, 47, [0.73, 0.79, 0.93]), ("world2_2", 128, 3, 43, [1, 0.97, 0.95])],
+        4: [("world4_0", -152, 4, 84, [0.81, 0.76, 0.93]), ("world4_2", -114, 2, 36, [1, 0.85, 0.96]), ("world4_1", 147, 4, 65, [0.97, 0.87, 0.98]), ("world4_2", 103, 3, 28, [0.93, 0.84, 0.94])],
+        6: [("world6_0", -146, 4, 95, [0.79, 0.85, 1]), ("world6_2", -109, 3, 36, [0.77, 0.94, 1]), ("world6_1", 145, 5, 57, [0.76, 0.79, 0.96]), ("world6_2", 111, 2, 39, [0.9, 1, 1])],
+        8: [("world8_1", -147, 4, 74, [0.91, 0.83, 0.82]), ("world8_2", 144, 4, 63, [0.95, 0.84, 0.89])]
+    ]
+    /** drawRewardProps25: màn rộng thì dãn ra tới 1,22 lần; mỗi món có bóng đất mềm; bên phải lật gương. */
+    private func veDoTrangTri(_ g: CGContext, _ x: CGFloat) {
+        let rong = max(1, min(1.22, (W / r / 2 - 95) / 100))
+        let bong = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [1, 0.79, 0.38, 0.07, 0].map { UIColor(red: 10 / 255, green: 7 / 255, blue: 28 / 255, alpha: $0 * 0.53).cgColor } as CFArray, locations: [0, 0.28, 0.54, 0.82, 1])!
+        for side: CGFloat in [-1, 1] {
+            for (id, dx, dy, h, rgb) in NenThang.DO[realm] ?? [] where (dx < 0) == (side < 0) {
+                let at = x + side * (95 + (abs(dx) - 95) * rong) * r
+                g.saveGState(); g.translateBy(x: at, y: top + (dy - 4) * r); g.scaleBy(x: kit.ratio(id) * h * 0.57 * r, y: h * 0.16 * r)
+                g.drawRadialGradient(bong, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: []); g.restoreGState()
+                dung(id, at, top + dy * r, h * r, mirror: side > 0, tint: rgb)
+            }
+        }
+    }
+
+    private static let BUI: [CGFloat] = [0.34, 0.55, 0.66], NHA: [CGFloat] = [0.92, 0.90, 1]
+    /** Ảnh đã nhuộm màu của thế giới gần nhất, dùng lại cho các lần thắng sau. */
+    private static let khoa = NSLock()
+    private static var nhuomCua = -1, nhuom: [String: UIImage] = [:]
+    static func anhNhuom(_ kit: Kit, _ realm: Int, _ k: String, _ tint: [CGFloat]) -> UIImage? {
+        let key = "\(k)|\(tint)"
+        khoa.lock()
+        if nhuomCua != realm { nhuomCua = realm; nhuom.removeAll() }
+        let co = nhuom[key]
+        khoa.unlock()
+        if let i = co { return i }
+        guard let i = kit.img(k)?.multiplied(.mul(tint)) else { return nil }
+        khoa.lock(); if nhuomCua == realm { nhuom[key] = i }; khoa.unlock()
+        return i
+    }
+    /** Nhuộm sẵn mọi ảnh của thế giới này. */
+    static func nhuomSan(_ kit: Kit, _ realm: Int) {
+        if realm == 0 { _ = anhNhuom(kit, realm, "c1_0", BUI) }
+        for d in DO[realm] ?? [] { _ = anhNhuom(kit, realm, d.0, d.4) }
+        _ = anhNhuom(kit, realm, Theme.nha(realm), NHA)
+    }
+    /** dung của bản web: ảnh k đứng chân tại (x, y), cao h, nhuộm nhân màu. */
+    private func dung(_ k: String, _ x: CGFloat, _ y: CGFloat, _ h: CGFloat, mirror: Bool, tint: [CGFloat]) {
+        guard let img = NenThang.anhNhuom(kit, realm, k, tint), let g = UIGraphicsGetCurrentContext() else { return }
+        let w = h * kit.ratio(k), ax = kit.anchorX(k)
+        g.saveGState(); g.translateBy(x: x, y: y); if mirror { g.scaleBy(x: -1, y: 1) }
+        img.draw(in: CGRect(x: -w * ax, y: -h, width: w, height: h))
+        g.restoreGState()
+    }
 }
 
 /** View vẽ bằng một hàm, dùng cho hai lớp động. */

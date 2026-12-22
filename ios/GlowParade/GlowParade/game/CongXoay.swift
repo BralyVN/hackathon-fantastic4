@@ -14,6 +14,9 @@ final class CongXoay: CALayer {
 
     private static let trang = GameView.radial(.white, 64).cgImage
 
+    /** Vẽ sẵn các ảnh dùng chung (gọi ở luồng phụ). */
+    static func hamNong() { _ = (trang, GameView.LONGCUA, GameView.XOAYC) }
+
     init(f: CGFloat, sang: CGFloat, calm: Bool) {
         self.calm = calm
         super.init()
