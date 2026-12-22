@@ -84,7 +84,7 @@ enum Cards {
         let nut = UIStackView(); nut.axis = .vertical; nut.spacing = dp(9); nut.alignment = .fill
         var phu: UIView? = nil
         if keo {
-            nut.addArrangedSubview(Nut(Chu.T("keo_b"), kieu: .mat, icon: "c1_5") { app.showCard(nil); veNha() })
+            nut.addArrangedSubview(Nut(Chu.T("keo_b"), kieu: .mat, icon: nil) { app.showCard(nil); veNha() })
             phu = NutPhu(realm: realm, Chu.T("vaoman", ["n": i + 2]), icon: nil, on: tiepF)
         } else if !cuoi {
             // F36/F39: Màn 5 nút chính là "Tiếp"
@@ -94,19 +94,12 @@ enum Cards {
         // anh Khải 19/12: nút phụ "Về vườn" thành "Chơi lại"; về vườn bằng nút Home (bản Android đặt ở góc trái trên màn hình)
         // bản 21/12 (§1.3): màn dạy không có nút "Chơi lại" ((finale || led()) && !preview); nút chữ không còn biểu tượng
         if !dau && !keo && !tay { phu = NutPhu(realm: realm, Chu.T("choilai"), icon: nil) { app.showCard(nil); choiLai() } }
-        var nha: UIView? = nil
-        if !cv {
-            // nút về vườn: hình nhà ngọc trai mới (hud_pearl_home, §0.2)
-            let h = NutPhu(realm: realm, nil, icon: UIImage(named: "hud_pearl_home") ?? CaiDat.anhSat(app.kit, "xnha_t")) { app.showCard(nil); veNha() }
-            h.accessibilityLabel = Chu.T("vevuon")
-            h.widthAnchor.constraint(equalToConstant: dp(64)).isActive = true
-            nha = h
-        }
-        if let f = phu, let h = nha {
-            let row = UIStackView(arrangedSubviews: [h, f]); row.axis = .horizontal; row.spacing = dp(9); row.alignment = .fill
-            nut.addArrangedSubview(row)
-        } else if let f = phu ?? nha {
-            nut.addArrangedSubview(f)
+        if let f = phu { nut.addArrangedSubview(f) }
+        // bản 22/12 (§2.9): nút Home ở góc trái trên màn hình, đúng chỗ và đúng kiểu phím ← lúc chơi; có cả lần đầu xong Màn 5
+        if !cv || dau5 {
+            let h = Phim("xnha", desc: Chu.T("vevuon")) { app.showCard(nil); veNha() }
+            if let a = UIImage(named: "hud_pearl_home") { h.ico.image = a; h.tiLe = 0.43 }   // ảnh này không có lề như ảnh của kit
+            the.nha = h
         }
 
         the.stack.addArrangedSubview(tieuDe)
@@ -126,25 +119,25 @@ enum Cards {
 
         // nhịp hiện của bản web: khung trồi lên, sao 1-2-3 nảy (trong SaoThe), viên thưởng, rồi các nút
         // bản 21/12 (§6.1): giấy trồi lên 0,35 s (12 điểm, cubic-bezier(.2,.7,.28,1)); nút 0,35 s từ 0,25 s; quà 0,35 s từ 0,23 s;
-        // dòng tiến độ 0,34 s từ 0,15 s. Nút chỉ bấm được sau 600 ms (WIN_BUTTONS_MS), riêng nút về vườn bấm được ngay.
-        weak var nhaW = nha
+        // dòng tiến độ 0,34 s từ 0,15 s. Nút (cả nút Home) chỉ bấm được sau 600 ms (WIN_BUTTONS_MS).
         the.vao = { [weak the, weak thuong, weak xd, weak nut, weak keoL] in
             guard let the = the else { return }
             let calm = UIAccessibility.isReduceMotionEnabled
-            the.alpha = 0; if !calm { the.transform = CGAffineTransform(translationX: 0, y: 12) }
+            if calm { return }   // Giảm chuyển động (§8 gói 22/12): thẻ hiện ngay, không mờ dần, không trồi
+            the.alpha = 0; the.transform = CGAffineTransform(translationX: 0, y: 12)
             let rise = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0.7), controlPoint2: CGPoint(x: 0.28, y: 1))
             let a = UIViewPropertyAnimator(duration: 0.35, timingParameters: rise)
             a.addAnimations { the.alpha = 1; the.transform = .identity }; a.startAnimation()
-            if let n = nut, !calm {
+            if let n = nut {
                 func khoa(_ v: UIView, _ mo: Bool) {
-                    if let st = v as? UIStackView { st.arrangedSubviews.forEach { khoa($0, mo) } } else { v.isUserInteractionEnabled = mo || v === nhaW }
+                    if let st = v as? UIStackView { st.arrangedSubviews.forEach { khoa($0, mo) } } else { v.isUserInteractionEnabled = mo }
                 }
                 n.arrangedSubviews.forEach { khoa($0, false) }
                 after(0.6) { [weak n] in n?.arrangedSubviews.forEach { khoa($0, true) } }
             }
             func hien(_ v: UIView?, _ delay: Double, _ dur: Double, _ t: CGAffineTransform) {
                 guard let v = v else { return }
-                v.alpha = 0; if !calm { v.transform = t }
+                v.alpha = 0; v.transform = t
                 UIView.animate(withDuration: dur, delay: delay, options: [.curveEaseOut, .allowUserInteraction]) { v.alpha = 1; v.transform = .identity }
             }
             hien(thuong, 0.23, 0.35, CGAffineTransform(scaleX: 0.6, y: 0.6))
@@ -198,7 +191,7 @@ enum Cards {
         }
         // nút mua: chơi lại màn từ đầu với đốm gốc + 3; thiếu hạt thì mờ, giá đỏ
         // §3.3: giá bằng chữ "(n hạt sương)" thay cho ô giọt + số
-        let mua = nut(app, Chu.T("laithem", ["n": Progress.THEM]) + " (" + Ui.giaChu(Progress.GIA_DOM) + ")", chinh: true, icon: "xreset_t") {
+        let mua = nut(app, Chu.T("laithem", ["n": Progress.THEM]) + " (" + Ui.giaChu(Progress.GIA_DOM) + ")", chinh: true, icon: nil) {
             guard p.tru(Progress.GIA_DOM) else { return }
             p.traGoi(i)
             app.showCard(nil); app.sfx.play("suong"); app.haptic("medium")
@@ -207,7 +200,7 @@ enum Cards {
         mua.isEnabled = du
         mua.accessibilityLabel = Chu.T("laithem", ["n": Progress.THEM]) + ": " + Chu.T("giamua", ["g": Progress.GIA_DOM])
         parts.append(mua)
-        parts.append(nut(app, Chu.T("lai"), chinh: false, icon: "xreset_t") { p.traGoi(i); app.showCard(nil); choiLai() })
+        parts.append(nut(app, Chu.T("lai"), chinh: false, icon: nil) { p.traGoi(i); app.showCard(nil); choiLai() })
         let the = Ui.card(Chu.T("hetdom"), parts)
 
         // hai biểu tượng góc trên của thẻ
@@ -233,8 +226,17 @@ enum Cards {
                 l.numberOfLines = 1; l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = 15 / 22; l.lineBreakMode = .byTruncatingTail
                 l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             }
-            h.trailingAnchor.constraint(lessThanOrEqualTo: tui.leadingAnchor, constant: -dp(4)).isActive = true
-            if let t = trai { h.leadingAnchor.constraint(greaterThanOrEqualTo: t.trailingAnchor, constant: dp(4)).isActive = true }
+            h.trailingAnchor.constraint(lessThanOrEqualTo: tui.leadingAnchor, constant: -dp(10)).isActive = true
+            if let t = trai { h.leadingAnchor.constraint(greaterThanOrEqualTo: t.trailingAnchor, constant: dp(10)).isActive = true }
+            // khoảng giữa không đủ cho cả chữ lẫn hai vạch sáng thì bỏ vạch, để chữ không bị cắt thành "Out of sp…"
+            if let hang = h as? UIStackView, let l = nhan(h) {
+                let chu = l.intrinsicContentSize.width, vach = hang.arrangedSubviews.filter { $0 is Vach }
+                let canVach = chu + CGFloat(vach.count) * (dp(26) + hang.spacing)
+                khung.khiDat = { rong in
+                    let giua = rong - 2 * (m + tui.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + dp(10)), an = canVach > giua
+                    for v in vach where v.isHidden != an { v.isHidden = an }
+                }
+            }
         }
         return khung
     }
@@ -324,7 +326,7 @@ enum Cards {
     static func moiNhac(app: AppHost, bat: @escaping () -> Void, sau: @escaping () -> Void) -> UIView {
         Ui.card(Chu.T("tb_hoi_t"), [
             Ui.text(16, bold: true, color: Ui.CARD_TEXT, center: true, Chu.T("tb_hoi_b")),
-            nut(app, Chu.T("tb_bat"), chinh: true, icon: "ichoi") { app.showCard(nil); bat() },
+            nut(app, Chu.T("tb_bat"), chinh: true, icon: nil) { app.showCard(nil); bat() },
             Ui.nut(Chu.T("tb_sau"), chinh: false) { app.showCard(nil); sau() },
         ])
     }
@@ -410,7 +412,7 @@ enum Cards {
     /** Chưa ra khu vườn lần nào (chuaVuon của MainActivity): chưa thắng màn nào sau 5 màn dạy luật. */
     static func chuaVuon(_ app: AppHost) -> Bool {
         let p = app.progress
-        return !(p.vi.has("vv") || p.moHet || (5..<max(5, app.levels.count)).contains { p.stars($0) > 0 })
+        return !(p.vi.has("vv") || (5..<max(5, app.levels.count)).contains { p.stars($0) > 0 })
     }
 
     /** Hình các đàn đom đóm (ảnh dd<màu>0, cao 74 như domMat của bản web), tự thu nhỏ khi nhiều đàn không đủ chỗ. */
@@ -438,7 +440,7 @@ enum Cards {
     }
 
     /** Nút bảng chung. Bản 21/12 (§3.2) bỏ biểu tượng trước chữ: chỉ còn chữ (tham số icon giữ cho chỗ gọi cũ). */
-    private static func nut(_ app: AppHost, _ label: String, chinh: Bool, icon: String, on: @escaping () -> Void) -> Nut {
+    private static func nut(_ app: AppHost, _ label: String, chinh: Bool, icon: String? = nil, on: @escaping () -> Void) -> Nut {
         Ui.nut(label, chinh: chinh, on: on)
     }
 
@@ -510,6 +512,8 @@ private final class TheThang: UIView {
     let realm: Int
     let stack = UIStackView()
     var vao: (() -> Void)?
+    /** Nút Home ở góc trái trên màn hình, đặt vào khung chứa thẻ khi thẻ hiện (khung dọn thì nút đi theo). */
+    var nha: Phim?
     private var daVao = false
     init(realm: Int) {
         self.realm = realm
@@ -523,7 +527,18 @@ private final class TheThang: UIView {
     required init?(coder: NSCoder) { fatalError() }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil && !daVao { daVao = true; vao?() }
+        if window != nil && !daVao { daVao = true; vao?(); datNha() }
+    }
+    private func datNha() {
+        guard let h = nha, let k = superview else { return }
+        k.addSubview(h); h.translatesAutoresizingMaskIntoConstraints = false
+        let a = k.safeAreaLayoutGuide, le: CGFloat = k.bounds.width <= 350 ? 10 : px(16)
+        NSLayoutConstraint.activate([h.leadingAnchor.constraint(equalTo: a.leadingAnchor, constant: le), h.topAnchor.constraint(equalTo: a.topAnchor, constant: Dp.man.height <= 740 ? 6 : px(9)),
+                                     h.widthAnchor.constraint(equalToConstant: px(48)), h.heightAnchor.constraint(equalToConstant: px(48))])
+        if UIAccessibility.isReduceMotionEnabled { return }
+        h.alpha = 0; h.isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.18, delay: 0.42, options: []) { h.alpha = 1 }
+        after(0.6) { [weak h] in h?.isUserInteractionEnabled = true }
     }
     override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(28)).cgPath }
     /** Bản 21/12: bỏ viền vàng chuyển màu và hai vòng trong; chỉ còn viền 1 #ffda8bb8 và bóng 0 10 28 #03051b80 (đặt ở init). */
@@ -800,10 +815,17 @@ private final class KhungVao: UIView {
         didSet { if veApp != nil { NotificationCenter.default.addObserver(self, selector: #selector(active), name: UIApplication.didBecomeActiveNotification, object: nil) } }
     }
     var giu: AnyObject?
+    /** Gọi khi bề rộng thẻ vừa định hoặc đổi. */
+    var khiDat: ((CGFloat) -> Void)?
+    private var rongCu: CGFloat = 0
     private var daVao = false
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil && !daVao { daVao = true; vao?() }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width > 0 && bounds.width != rongCu { rongCu = bounds.width; khiDat?(rongCu) }
     }
     @objc private func active() { if window != nil { veApp?() } }
 }
@@ -902,7 +924,6 @@ private final class ChuongView: UIView {
     private let t0 = CACurrentMediaTime()
     private var rungTu = CACurrentMediaTime()
     private var link: CADisplayLink?
-    private let ffTrai: UIImage?, ffPhai: UIImage?
     private static let THAN = "M13 71 Q26 59 25 43 A25 25 0 0 1 75 43 Q74 59 87 71Z"
     private static let BONG = "M33 44Q34 30 47 26M17 70H72"
     private static let LOE = "M60 39L63 47L70 50L63 53L60 61L57 53L50 50L57 47Z"
@@ -910,7 +931,6 @@ private final class ChuongView: UIView {
 
     init(kit: Kit, calm: Bool) {
         self.calm = calm
-        ffTrai = kit.img("ffy"); ffPhai = kit.img("ffb")
         super.init(frame: .zero)
         isOpaque = false; backgroundColor = .clear; contentMode = .redraw; isUserInteractionEnabled = false
     }
@@ -959,10 +979,7 @@ private final class ChuongView: UIView {
             g.saveGState()
             g.translateBy(x: 132 + side * 80 + dx, y: (side < 0 ? 60 : 52) + dy)
             g.rotate(by: side * 0.24 + (calm ? 0 : 0.06 * cos(flight))); g.scaleBy(x: 0.68, y: 0.68)
-            if let im = side < 0 ? ffTrai : ffPhai {
-                let s: CGFloat = 66
-                im.draw(in: CGRect(x: -s / 2, y: -s / 2, width: s, height: s))
-            }
+            Dom61.veSan(g, side < 0 ? 3 : 2, phase, side, 4, calm ? 0.55 : 0.56 + 0.35 * sin(phase * 22 + side), net: 0.68 * bounds.width / 264 * Net.sc, calm: calm)
             g.restoreGState()
         }
         // 7 ánh sao

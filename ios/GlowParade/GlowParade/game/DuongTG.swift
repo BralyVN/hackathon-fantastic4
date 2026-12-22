@@ -19,8 +19,6 @@ enum DuongTG {
         6: NW(sky: ["#070e29", "#16254a", "#284c67"].map(ui), hill: ui("#1a3350"), ground: ["#152e45", "#112f38", "#0c2031"].map(hx), tone: [0.48, 0.53, 0.70], path: [0.57, 0.57, 0.74]),
         8: NW(sky: ["#120c30", "#2d1c4c", "#854451"].map(ui), hill: ui("#562e49"), ground: ["#43272f", "#3f242e", "#291e2f"].map(hx), tone: [0.61, 0.53, 0.62], path: [0.55, 0.49, 0.55]),
     ]
-    /** Nhuộm đêm cho đường cát Màn 1–20, đo theo ảnh chụp bản Android chạy song song (cát ngả hồng ấm). */
-    static let CAT_DEM: [CGFloat] = [0.704, 0.666, 0.81]
     /** mau.dat của TGOI: [màu phủ, phủ bao nhiêu, làm sáng bao nhiêu] cho ảnh mặt đất của từng thế giới. */
     static let MAU_DAT: [Int: (String, CGFloat, CGFloat)] = [2: ("#E2C48A", 0.94, 0.46), 4: ("#EBA3C6", 0.94, 0.40), 6: ("#2E6B58", 0.60, 0), 8: ("#E0A860", 0.94, 0.40)]
 
@@ -107,11 +105,16 @@ enum DuongTG {
                 }
             }
         }
-        /** Đặt lớp lên nền (g đang ở hệ điểm của UIKit). */
-        func dan(_ size: CGSize) {
-            guard let im = c.makeImage() else { return }
-            UIImage(cgImage: im, scale: sc, orientation: .up).draw(in: CGRect(origin: .zero, size: size))
+        /** Biến lớp thành bóng đen cùng hình, đậm a. */
+        func den(_ a: CGFloat) {
+            guard let d = c.data else { return }
+            let p = d.bindMemory(to: UInt8.self, capacity: c.bytesPerRow * c.height), k = Int(a * 256)
+            for y in 0..<c.height {
+                var i = y * c.bytesPerRow
+                for _ in 0..<c.width { p[i] = 0; p[i + 1] = 0; p[i + 2] = 0; p[i + 3] = UInt8((Int(p[i + 3]) * k) >> 8); i += 4 }
+            }
         }
+        func anh() -> UIImage? { c.makeImage().map { UIImage(cgImage: $0, scale: sc, orientation: .up) } }
     }
 
     // ---------- nét vẽ nhỏ (GP2 của bản web) ----------
@@ -175,25 +178,28 @@ enum DuongTG {
      Vẽ lối đi của màn lên g (g ở hệ điểm của UIKit, chưa đổi sang ô).
      v: khung nhìn tính bằng ô; avoid: thân đèn và chỗ đàn đứng (không rải hoạ tiết mép đường lên đó).
      */
-    static func ve(_ g: CGContext, L: Level, li: Int, wt: Int, cs: CGFloat, ox: CGFloat, oy: CGFloat, size: CGSize, sc: CGFloat, v: CGRect, avoid: [CGPoint], ngay: Bool = false) {
+    /** vien: phần viền dưới đường; mat: mặt đường ban ngày; matDem: đã nhân màu đêm; phuToi: lớp đen 20% đúng hình mặt đường. */
+    struct LopDuong { let vien: UIImage?, mat: UIImage?, matDem: UIImage?, phuToi: UIImage? }
+    static func lop(L: Level, li: Int, wt: Int, cs: CGFloat, ox: CGFloat, oy: CGFloat, size: CGSize, sc: CGFloat, v: CGRect, avoid: [CGPoint], dem: [CGFloat]) -> LopDuong {
         let mask = hinh(L), mu = mask.normalized(using: .winding)
         let W = Int(ceil(size.width * sc)), H = Int(ceil(size.height * sc))
-        guard W > 0, H > 0 else { return }
+        guard W > 0, H > 0 else { return LopDuong(vien: nil, mat: nil, matDem: nil, phuToi: nil) }
         func lop() -> Lop { Lop(W, H, sc, cs, ox, oy) }
         // hình ngược của lối đi (cả khung trừ lối đi): dùng cho bóng trong và gờ mép, liền cả ở góc trong
         let inv = CGMutablePath(); inv.addRect(v.insetBy(dx: -4, dy: -4)); inv.addPath(mu)
         let u = cs * sc
-        if wt == 0 || NWS[wt] == nil { veCat(g, L, li, mask, mu, inv, v, u, lop, size, ngay) }
-        else { veChuDe(g, L, li, wt, mask, mu, inv, u, avoid, lop, size, ngay) }
+        let (b, p) = wt == 0 || NWS[wt] == nil ? veCat(L, li, mask, mu, inv, v, u, lop) : veChuDe(L, li, wt, mask, mu, inv, u, avoid, lop)
+        let mat = p.anh(); p.nhan(dem)
+        let matDem = p.anh(); p.den(0.20)
+        return LopDuong(vien: b.anh(), mat: mat, matDem: matDem, phuToi: p.anh())
     }
 
     /** path61: đường cát viền cỏ (Màn 1–20). */
-    /** ngay: bản ban ngày (không nhuộm đêm), để lộ ra dưới ánh đèn (lượt ánh sáng). */
-    private static func veCat(_ g: CGContext, _ L: Level, _ li: Int, _ mask: CGPath, _ mu: CGPath, _ inv: CGPath, _ v: CGRect, _ u: CGFloat, _ lop: () -> Lop, _ size: CGSize, _ ngay: Bool) {
+    private static func veCat(_ L: Level, _ li: Int, _ mask: CGPath, _ mu: CGPath, _ inv: CGPath, _ v: CGRect, _ u: CGFloat, _ lop: () -> Lop) -> (Lop, Lop) {
         var r = RndW(861 + li)
         let x0 = v.minX, y0 = v.minY, x1 = v.maxX, y1 = v.maxY
-        // lớp dưới: viền cỏ sẫm quanh đường (nhuộm đêm cùng đường cát, như Android)
-        let b = lop(); b.c.addPath(mu); b.c.setStrokeColor(hx("#445e37")); b.c.setLineWidth(0.13); b.c.strokePath(); if !ngay { b.nhan(CAT_DEM) }; b.dan(size)
+        // lớp dưới: viền cỏ sẫm quanh đường
+        let b = lop(); b.c.addPath(mu); b.c.setStrokeColor(hx("#445e37")); b.c.setLineWidth(0.13); b.c.strokePath()
         // mặt cát
         let p = lop(), c = p.c
         c.saveGState(); c.addPath(mask); c.clip()
@@ -224,11 +230,11 @@ enum DuongTG {
                 }
             }
         } }
-        if !ngay { p.nhan(CAT_DEM) }; p.dan(size)
+        return (b, p)
     }
 
     /** playPath: lối đi riêng của Bãi biển (2), Xứ kẹo (4), Rừng nấm (6), Ốc đảo (8). */
-    private static func veChuDe(_ g: CGContext, _ L: Level, _ li: Int, _ w: Int, _ mask: CGPath, _ mu: CGPath, _ inv: CGPath, _ u: CGFloat, _ avoid: [CGPoint], _ lop: () -> Lop, _ size: CGSize, _ ngay: Bool) {
+    private static func veChuDe(_ L: Level, _ li: Int, _ w: Int, _ mask: CGPath, _ mu: CGPath, _ inv: CGPath, _ u: CGFloat, _ avoid: [CGPoint], _ lop: () -> Lop) -> (Lop, Lop) {
         let Wd = L.W, H = L.H
         var seed = RndW(3724 + li * 59)
         let beach = w == 2, sugar = w == 4, forest = w == 6, oasis = w == 8
@@ -245,7 +251,6 @@ enum DuongTG {
         bc.translateBy(x: 0, y: 0.043); bc.addPath(mu); bc.setStrokeColor(hx(base)); bc.setLineWidth(0.119); bc.strokePath()
         bc.restoreGState()
         bc.addPath(mu); bc.setStrokeColor(hx(rim)); bc.setLineWidth(0.1); bc.strokePath()
-        b.dan(size)
 
         // mặt đường
         let p = lop(), c = p.c
@@ -371,7 +376,6 @@ enum DuongTG {
                 c.restoreGState()
             }
         } }
-        if !ngay, let n = NWS[w] { p.nhan(n.path) }
-        p.dan(size)
+        return (b, p)
     }
 }

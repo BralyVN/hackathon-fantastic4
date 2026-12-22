@@ -13,6 +13,8 @@ final class Progress {
     static let GIA_DOM = 20
     static let THEM = 3
     static let LUI = 3
+    /** Thua nhiều thì mỗi màn chỉ được cộng thêm tối đa bấy nhiêu gợi ý (ngoài gợi ý gốc của màn). */
+    static let TANG_GOI = 3
     /** Ô đất: mỗi vùng ba ô, mở khi thắng 1, 3, 5 màn của vùng đó. */
     static let O_CAN = [1, 3, 5]
     static let GY_VOHAN = false
@@ -53,11 +55,6 @@ final class Progress {
         get { Set((Prefs.string("luatDa") ?? "").split(separator: ",").map(String.init)) }
         set { Prefs.set("luatDa", newValue.joined(separator: ",")) }
     }
-    /** Mở mọi màn và ô đất (để chơi thử). */
-    var moHet: Bool {
-        get { Prefs.bool("moHet") }
-        set { Prefs.set("moHet", newValue) }
-    }
 
     func save() {
         Prefs.set("best", best.text); Prefs.set("vi", vi.text); Prefs.set("phu", phu.text); Prefs.set("toi", toi.text)
@@ -67,7 +64,7 @@ final class Progress {
     func stars(_ i: Int) -> Int { best.optInt(String(i)) }
     func setStars(_ i: Int, _ s: Int) { if s > stars(i) { best.put(String(i), s) }; save() }
     /** Màn cao nhất được chơi: màn đầu tiên chưa thắng. */
-    func unlocked() -> Int { if moHet { return levels.count - 1 }; var i = 0; while i < levels.count - 1 && stars(i) > 0 { i += 1 }; return i }
+    func unlocked() -> Int { var i = 0; while i < levels.count - 1 && stars(i) > 0 { i += 1 }; return i }
     func soThang() -> Int { levels.indices.filter { stars($0) > 0 }.count }
 
     // ---------- hạt sương ----------
@@ -95,7 +92,7 @@ final class Progress {
     func them(_ g: Int) { vi.put("s", suong + g); save() }
 
     // ---------- đồ trang trí, ô đất ----------
-    func moO(_ o: Int) -> Bool { moHet || thangVung(o / 3) >= Progress.O_CAN[o % 3] }
+    func moO(_ o: Int) -> Bool { thangVung(o / 3) >= Progress.O_CAN[o % 3] }
     func maMon(_ vp: Int, _ k: String) -> String { vp > 0 ? "\(vp).\(k)" : k }
     func coMon(_ vp: Int, _ k: String) -> Bool { vi.j("co").has(maMon(vp, k)) }
     func soMon(_ vp: Int) -> Int { cuaHang(vp).filter { coMon(vp, $0.k) }.count }
@@ -130,7 +127,7 @@ final class Progress {
     func catDo(_ o: Int) { vi.j("o").remove(String(o)); save() }
 
     // ---------- phu: gợi ý và số lần thua của từng màn ----------
-    // a: gợi ý tới màn (0/1) · x: gợi ý thêm · t: số lần thua · k: thế cờ lúc gợi ý gần nhất · co: đã được tặng gợi ý tới màn · moi: gợi ý được tặng chờ cộng
+    // a: gợi ý tới màn (0/1) · x: gợi ý thêm · t: số lần thua · k: thế cờ lúc gợi ý gần nhất · co: đã được tặng gợi ý tới màn · moi: gợi ý được tặng chờ cộng · q: số gợi ý đã được cộng vì thua (tối đa TANG_GOI, giữ cả khi đã thắng màn)
     func phuM(_ i: Int) -> JObj {
         if let o = phu.optJ(String(i)) { return o }
         let o = JObj().put("t", 0).put("k", "").put("a", 0).put("x", 0)
@@ -144,7 +141,18 @@ final class Progress {
         if phu.optJ(String(i)) == nil {
             phu.put(String(i), JObj().put("t", 0).put("k", "").put("a", da ? 0 : 1).put("co", da ? 0 : 1).put("x", 0))
         }
+        // tiến độ lưu từ bản chưa có mức trần: ước số đã cộng theo số lần thua, phần cộng quá trần thì bỏ
+        if let p = phu.optJ(String(i)), !p.has("q") {
+            p.put("q", min(Progress.TANG_GOI, max(p.optInt("x"), p.optInt("t") / 2))); p.put("x", min(Progress.TANG_GOI, p.optInt("x")))
+        }
         toi.put(String(i), 1); save()
+    }
+    /** Cộng 1 gợi ý vì thua nhiều ở màn i; đã cộng đủ TANG_GOI lần thì thôi (trả false). */
+    func tangGoi(_ i: Int) -> Bool {
+        let p = phuM(i), q = p.optInt("q")
+        if q >= Progress.TANG_GOI { return false }
+        p.put("q", q + 1); p.put("x", p.optInt("x") + 1); save()
+        return true
     }
     func traGoi(_ i: Int) { let p = phuM(i); if p.optInt("co") == 1 { p.put("a", 1) }; p.put("k", ""); save() }
     func dungGoi(_ i: Int, _ k: String) {
@@ -156,18 +164,14 @@ final class Progress {
     func daGoiO(_ i: Int, _ k: String) -> Bool { phu.optJ(String(i))?.optString("k") == k }
     var tuBam: Int { get { Prefs.int("gyt") } set { Prefs.set("gyt", newValue) } }
     var cuaBao: Int { get { Prefs.int("cuaN") } set { Prefs.set("cuaN", newValue) } }
-    func xoaPhu(_ i: Int) { phu.remove(String(i)); save() }
+    func xoaPhu(_ i: Int) {
+        let q = phu.optJ(String(i))?.optInt("q") ?? 0
+        phu.remove(String(i))
+        if q > 0 { phu.put(String(i), JObj().put("t", 0).put("k", "").put("a", 0).put("co", 0).put("x", 0).put("q", q)) }
+        save()
+    }
 
     // ---------- cờ một lần ----------
     func co(_ k: String) -> Bool { Prefs.bool("co_\(k)") }
     func datCo(_ k: String, _ v: Bool = true) { Prefs.set("co_\(k)", v) }
-
-    /** Xoá hết tiến độ. Giữ ngôn ngữ đã chọn và cài đặt âm thanh. */
-    func xoaHet() {
-        Prefs.clear(keep: ["ngu", "snd", "nhac", "rung"])
-        best.removeAll(); phu.removeAll(); toi.removeAll(); vi.removeAll()
-        vi.put("s", 0); for k in ["da", "vung", "co", "o"] { vi.put(k, JObj()) }; vi.put("ngay", ["", 0])
-        td.xoa()
-        save()
-    }
 }

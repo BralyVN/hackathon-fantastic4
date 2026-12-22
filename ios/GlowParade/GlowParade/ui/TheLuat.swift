@@ -78,7 +78,7 @@ final class LuatHinh: UIView {
     // ---------- các hình ----------
     private func dung(_ k: String) -> [UIView] {
         func dd(_ c: Int, _ v: Int) -> String { "dd\(COL[c])\(v)" }
-        func pha(_ a: Int, _ b: Int, _ c: Int) -> [UIView] { [anh(dd(a, 0), 92), dau("+"), anh(dd(b, 0), 92), dau("="), anh(dd(c, 1), 92)] }
+        func pha(_ a: Int, _ b: Int, _ c: Int) -> [UIView] { [anh(dd(a, 0), 92), dau("+"), anh(dd(b, 0), 92), anh("oghep\(c)", 100), dau("="), anh(dd(c, 1), 92)] }   // oghep: ô hoa ghép màu đúng như trên bàn (22/12)
         switch k {
         case "dom": return [dom([1, 1, 1, 1, 0]), mui(), anh("deny1", 92)]
         case "mang": return [mang(), mui(), dom([1, 1, 2])]
@@ -88,7 +88,7 @@ final class LuatHinh: UIView {
         case "mui": return [anh("ddb1", 92), anh("motchieu", 74), mui()]
         case "cong": return [chong("nutda", "ddr1", 0), mui(), anh("cong1", 78)]
         case "vong": return [chong("vongnam", "ddy1", 1), mui(), chong("vongnam", "ddy1", -1)]
-        case "tach": return [anh(dd(4, 0), 92), anh("hoahai", 84), dau("="), anh(dd(0, 1), 92), anh(dd(3, 1), 92)]
+        case "tach": return [anh(dd(4, 0), 92), anh("otach4", 100), dau("="), anh(dd(0, 1), 92), anh(dd(3, 1), 92)]
         case "nen": return [doi("denb1", "nen", 52, -12, lat: false), mui(), anh("denb0", 84, toi: true)]
         default: return []
         }

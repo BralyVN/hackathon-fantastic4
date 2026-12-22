@@ -62,19 +62,24 @@ final class JObj {
 
 /** Lưu trong máy (thay SharedPreferences "glowparade" của bản Android). */
 enum Prefs {
+    #if DEBUG
+    /** Bản thử -khongLuu 1: chép tiến độ sang kho tạm rồi dùng kho đó, để tự chơi đo máy mà không đụng tiến độ thật. */
+    static let ud: UserDefaults = {
+        let that = UserDefaults.standard, ten = "gp-khong-luu"
+        guard that.bool(forKey: "khongLuu"), let tam = UserDefaults(suiteName: ten) else { return that }
+        tam.removePersistentDomain(forName: ten)
+        for (key, v) in that.dictionaryRepresentation() where key.hasPrefix("gp.") { tam.set(v, forKey: key) }
+        return tam
+    }()
+    #else
     static let ud = UserDefaults.standard
+    #endif
     private static func k(_ key: String) -> String { "gp." + key }
     static func string(_ key: String) -> String? { ud.string(forKey: k(key)) }
     static func int(_ key: String, _ def: Int = 0) -> Int { ud.object(forKey: k(key)) == nil ? def : ud.integer(forKey: k(key)) }
     static func bool(_ key: String, _ def: Bool = false) -> Bool { ud.object(forKey: k(key)) == nil ? def : ud.bool(forKey: k(key)) }
     static func has(_ key: String) -> Bool { ud.object(forKey: k(key)) != nil }
     static func set(_ key: String, _ v: Any?) { ud.set(v, forKey: k(key)) }
-    /** Xoá hết, giữ lại các khoá trong keep. */
-    static func clear(keep: [String] = []) {
-        let saved = keep.map { ($0, ud.object(forKey: k($0))) }
-        for key in ud.dictionaryRepresentation().keys where key.hasPrefix("gp.") { ud.removeObject(forKey: key) }
-        for (key, v) in saved where v != nil { ud.set(v, forKey: k(key)) }
-    }
 }
 
 /** Màu viết dạng số 0xRRGGBB (hoặc 0xAARRGGBB với argb) như bản Android. */

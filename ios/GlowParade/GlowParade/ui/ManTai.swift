@@ -15,7 +15,6 @@ final class ManTai: UIView {
     private var link: CADisplayLink?
     private var t: CGFloat = 0, last: CFTimeInterval = 0, prevT: CGFloat = -1
     private var R: CGFloat = 1, offX: CGFloat = 0, offY: CGFloat = 0, key = ""
-    private var anh: [String: UIImage] = [:]
     /** Ảnh của màn tải, giải nén sẵn (preparingForDisplay). AppDelegate gọi ở luồng nền ngay lúc mở; static let khởi tạo một lần, luồng khác cần thì chờ. */
     static let ANH: [String: UIImage] = {
         var d = [String: UIImage]()
@@ -167,12 +166,14 @@ final class ManTai: UIView {
         if lap && t >= dai { t = 0; prevT = -1 }
         #endif
         if !calm && !daPhu && t >= dai - 0.28 && !lapDo { daPhu = true; phuAm?(CGPoint(x: bounds.midX, y: bounds.height * 641 / 844)) }
-        if t >= dai && !lapDo {
-            link?.invalidate(); link = nil
-            xong?(); xong = nil
-            return
-        }
-        capNhat()
+        // có lớp phủ ấm thì nó gọi het() lúc đã che kín; quá 0,5 giây mà chưa gọi thì tự kết thúc
+        if t >= dai + (daPhu ? 0.5 : 0) && !lapDo { het(); return }
+        if t < dai { capNhat() }
+    }
+    /** Hết màn tải: gỡ đi, để lộ khu vườn hoặc màn chơi ở dưới. */
+    func het() {
+        link?.invalidate(); link = nil
+        let f = xong; xong = nil; f?()
     }
     private var lapDo: Bool {
         #if DEBUG
@@ -308,20 +309,6 @@ final class ManTai: UIView {
         return (X, Y, size * (mid ? 0.80 : 0.86), bank)
     }
 
-    private lazy var canh: UIImage? = {
-        guard let cb = kit.img("canh"), let cg = cb.cgImage, let half = cg.cropping(to: CGRect(x: cg.width / 2, y: 0, width: cg.width - cg.width / 2, height: cg.height)) else { return nil }
-        return UIImage(cgImage: half)
-    }()
-    /** Ảnh vẽ sẵn ở cỡ w × h điểm (8 bit), giữ trong bộ nhớ của màn tải. */
-    private func sprite(_ k: String, _ src: UIImage?, _ w: CGFloat, _ h: CGFloat) -> UIImage? {
-        let key = "\(k)@\(Int(w * 10))x\(Int(h * 10))"
-        if let i = anh[key] { return i }
-        guard let src = src, w >= 1, h >= 1 else { return nil }
-        let f = UIGraphicsImageRendererFormat(); f.scale = Net.sc; f.opaque = false; f.preferredRange = .standard
-        let i = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f).image { _ in src.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }
-        anh[key] = i; return i
-    }
-
     /** drawVictoryFlights với đội hình riêng: bụng rắc vệt sáng, con nhỏ vẽ trước. */
     private func veDom(_ g: CGContext, _ t: CGFloat) {
         struct Con { let i: Int, c: Int, X: CGFloat, Y: CGFloat, size: CGFloat, bank: CGFloat }
@@ -347,25 +334,11 @@ final class ManTai: UIView {
         UIGraphicsPushContext(g)
         g.interpolationQuality = .medium
         for o in cons.sorted(by: { $0.size < $1.size }) {
-            let h = 100 * o.size, hMax = 100 * (o.i == 2 ? 1.8 : 0.97)
             let beat = calm ? 0.56 : 0.55 + 0.37 * sin((20.6 + CGFloat(o.i) * 0.73) * t + CGFloat(o.i) * 2)
-            let ph = (t * 1.2 + (o.i == 2 ? 1.92 : CGFloat(o.i) * 1.71)).truncatingRemainder(dividingBy: 4.2)
-            let glow = calm ? 0.5 : 0.5 + 0.5 * sin(2.86 * t + CGFloat(o.i))
+            let phase = (t * 1.2 + (o.i == 2 ? 1.92 : CGFloat(o.i) * 1.71)).truncatingRemainder(dividingBy: 4.2)
             g.saveGState(); g.translateBy(x: o.X, y: o.Y); g.rotate(by: o.bank)
-            shine(g, 0, 34 * o.size, (43 + glow * 8) * o.size, ManTai.COLS[o.c % 6], 0.65)
-            if let wing = sprite("canh\(o.i)", canh, hMax * 1.22 * 0.5 * R, hMax * 1.22 * 0.34 * R) {
-                let Wd = h * 1.22
-                for sd: CGFloat in [-1, 1] {
-                    g.saveGState(); g.translateBy(x: 0, y: -h * 0.03); g.scaleBy(x: sd, y: 1); g.rotate(by: -0.30 - 0.30 * beat)
-                    wing.veO(g, CGRect(x: 0, y: -Wd * 0.17, width: Wd * 0.5, height: Wd * 0.34), .normal, 0.68)
-                    g.restoreGState()
-                }
-            }
-            let kk = "dd\(COL[o.c % COL.count])\(calm ? 1 : ph > 4 ? 3 : ph > 2.4 ? 0 : 1)"  // web: phase>4 chớp mắt
-            if let im = sprite(kk + "\(o.i)", kit.img(kk), hMax * kit.ratio(kk) * R, hMax * R) {
-                let w = h * kit.ratio(kk)
-                im.veO(g, CGRect(x: -w * kit.anchorX(kk), y: -h / 2, width: w, height: h))
-            }
+            g.scaleBy(x: o.size, y: o.size)
+            Dom61.veSan(g, o.c % 6, t, CGFloat(o.i), calm || phase < 1.7 ? 4 : phase > 4 ? 3 : phase > 2.4 ? 0 : 1, beat, net: (o.i == 2 ? 1.8 : 0.97) * R * Net.sc, calm: calm)
             g.restoreGState()
         }
         UIGraphicsPopContext()
