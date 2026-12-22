@@ -199,7 +199,7 @@ final class GameController: UIViewController, AppHost, GameHost {
     }
     func raNen() {
         guard batDau else { return }
-        if overlay.isHidden && !game.isHidden && manTai == nil { game.resume() }
+        if choiDuoc { game.resume() }
         if sfx.nhacOn { sfx.startMusic() }
         Nhac.huy()
         docQuyen()
@@ -208,7 +208,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         // app_ready: lần đầu màn hình chạm được sau khi mở app
         if !daSan { daSan = true; DispatchQueue.main.async { Do.su("app_ready", ["load_ms": GameController.msTuLucMo(), "is_first_open": self.moLanDau]) } }
         // bàn chơi đứng yên dưới màn tải, chạy khi màn tải xong
-        super.viewDidAppear(animated); if overlay.isHidden && !game.isHidden && manTai == nil { game.resume() } }
+        super.viewDidAppear(animated); if choiDuoc { game.resume() } }
 
     // ---------- đo (Do.swift) ----------
     private var moLanDau = false, daSan = false
@@ -465,7 +465,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         let v = progress.vi, hoi = v.optInt("tbh")
         if v.optInt("tb") == 1 || hoi >= 2 || hoi == 1 && progress.stars(14) == 0 { return }
         guard phien == lanVaoVuon, dangOVuon() else { return }
-        if !cardHost.isHidden { if lan < 15 { after(2) { [weak self] in self?.moiNhac(lan + 1, phien: phien) } }; return }
+        if !cardHost.isHidden || hoiSl != nil { if lan < 15 { after(2) { [weak self] in self?.moiNhac(lan + 1, phien: phien) } }; return }
         v.put("tbh", hoi + 1); progress.save()
         let dm = { [weak self] (b: String) in Do.su("notif_optin", ["step": b, "ask_count": hoi + 1, "max_level": self?.maxLevel() ?? 0]) }
         showCard(Cards.moiNhac(app: self, bat: { [weak self] in dm("card_yes"); self?.showCard(nil); self?.batNhac(tuCaiDat: false) }, sau: { [weak self] in dm("card_no"); self?.showCard(nil) }))
@@ -491,9 +491,41 @@ final class GameController: UIViewController, AppHost, GameHost {
             v?.removeFromSuperview()
             guard let self = self else { return }
             self.manTai = nil
-            if self.overlay.isHidden && !self.game.isHidden { self.game.resume(); self.luatMoi(self.game.li) }
+            self.hoiSoLieu { [weak self] in if let s = self, s.choiDuoc { s.game.resume(); s.luatMoi(s.game.li) } }
         }
         view.addSubview(v); manTai = v
+    }
+
+    // ---------- xin đồng ý gửi số liệu ----------
+    private var hoiSl: UIView?
+    /** Bàn chơi đang ở trên cùng: không có khu vườn, màn tải hay bảng xin đồng ý che. */
+    private var choiDuoc: Bool { overlay.isHidden && !game.isHidden && manTai == nil && hoiSl == nil }
+    /** Lần mở đầu tiên, ngay sau màn tải: hỏi có cho gửi số liệu chơi không. Bàn chơi đứng yên tới khi trả lời; đã trả lời rồi thì đi tiếp luôn. */
+    private func hoiSoLieu(_ xong: @escaping () -> Void) {
+        var hoi = !Do.daHoi
+        #if DEBUG
+        if DoDai.bat || QuayLuat.bat { hoi = false }   // máy tự chơi thì không có ai trả lời
+        #endif
+        guard hoi else { xong(); return }
+        let nen = UIView(frame: view.bounds)
+        nen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        nen.backgroundColor = UIColor(hex: "#B8060922"); nen.layer.zPosition = 950; nen.accessibilityViewIsModal = true
+        let the = Cards.xinSoLieu { [weak self] b in
+            guard let self = self, let v = self.hoiSl else { return }
+            self.hoiSl = nil
+            Do.datChoGui(b)
+            v.isUserInteractionEnabled = false
+            UIView.animate(withDuration: 0.25, animations: { v.alpha = 0 }, completion: { _ in v.removeFromSuperview() })
+            xong()
+        }
+        the.translatesAutoresizingMaskIntoConstraints = false
+        nen.addSubview(the)
+        NSLayoutConstraint.activate([the.widthAnchor.constraint(equalToConstant: min(dp(346), view.bounds.width - dp(28))),
+                                     the.centerXAnchor.constraint(equalTo: nen.centerXAnchor), the.centerYAnchor.constraint(equalTo: nen.centerYAnchor)])
+        view.addSubview(nen); hoiSl = nen
+        // lớp phủ ấm của màn tải còn đang mở ra: chờ nó tan rồi bảng mới hiện
+        nen.alpha = 0; the.transform = CGAffineTransform(translationX: 0, y: dp(16))
+        UIView.animate(withDuration: 0.3, delay: 0.45, options: [.curveEaseOut]) { nen.alpha = 1; the.transform = .identity }
     }
 
     // ---------- GameHost ----------
