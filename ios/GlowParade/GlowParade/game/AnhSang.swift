@@ -30,7 +30,7 @@ final class AnhSang {
         }
         dev.makeLibrary(source: AS_MSL, options: nil) { [weak self] lib, err in
             guard let self = self else { return }
-            guard let lib = lib else { NSLog("AnhSang: %@", err?.localizedDescription ?? "?"); return }
+            guard let lib = lib else { ghiLoi("AnhSang: \(err?.localizedDescription ?? "?")"); return }
             // Dựng đường vẽ ở luồng khác: gọi dựng ngay trong hàm báo xong của trình dịch thì lần đầu cài (chưa có bộ đệm shader)
             // Metal phải chờ chính hàng đợi đang chạy, app văng (EXC_BREAKPOINT trong MTLCompiler).
             DispatchQueue.global(qos: .userInitiated).async {

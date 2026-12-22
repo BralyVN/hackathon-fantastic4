@@ -94,3 +94,10 @@ enum Do {
         return gb < 3 ? "lt3" : gb <= 4.2 ? "3to4" : "gt4"
     }
 }
+
+/** Ghi ra console khi chạy thử; bản phát hành không ghi gì. */
+func ghiLoi(_ s: @autoclosure () -> String) {
+    #if DEBUG
+    print(s())
+    #endif
+}
