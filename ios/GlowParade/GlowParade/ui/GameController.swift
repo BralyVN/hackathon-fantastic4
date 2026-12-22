@@ -64,7 +64,7 @@ final class GameController: UIViewController, AppHost, GameHost {
         view.addSubview(cardHost)
 
         #if DEBUG
-        // bản thử: xcrun simctl launch <máy> com.braly.hackathon.fireflymaze -thuThang 5 → coi như đã thắng 5 màn đầu (3 sao) để vào thẳng khu vườn
+        // bản thử: xcrun simctl launch <máy> com.braly.glowparade -thuThang 5 → coi như đã thắng 5 màn đầu (3 sao) để vào thẳng khu vườn
         let tt = UserDefaults.standard.integer(forKey: "thuThang")
         if tt > 0 {
             var them = 0
@@ -478,7 +478,7 @@ final class GameController: UIViewController, AppHost, GameHost {
 
     func domBay(_ toi: CGPoint) {
         guard let hudV = hudV else { return }
-        let luot = hudV.top.luot, i = game.sparks
+        let luot = hudV.top.luot, i = game.oVuaDung
         guard !luot.isHidden, i >= 0, i < luot.tamO.count else { return }
         let a = luot.convert(luot.tamO[i], to: view), b = game.convert(toi, to: view)
         let dx = b.x - a.x, dy = b.y - a.y, r = dp(7.5)

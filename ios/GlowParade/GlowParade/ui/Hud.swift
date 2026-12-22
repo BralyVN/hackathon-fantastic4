@@ -224,12 +224,15 @@ final class Huy: UIView {
     }
 }
 
-/** Thanh lượt: khung đồng bo góc; mỗi lượt một ô, 3 ô đầu là sao thưởng, sau là đốm. Ô i sáng khi i < số lượt còn lại.
+/** Thanh lượt: khung đồng bo góc; 3 ô đầu là sao, sau đó là các đốm tròn, hết dần từ phải sang trái: hết đốm rồi mới tới sao, như màn dạy.
+ *  Số đốm = số chạm ít nhất của bản chơi, nên thắng ở đốm cuối là còn nguyên 3 sao; đi thừa thì mỗi lượt mất một sao. Màn khó ít lượt dư thì có thể thua khi còn sao.
  *  Sao mọc lên lần lượt khi vào màn, vệt sáng quét qua và lấp lánh mỗi 3,6 s, ô sắp dùng nhịp sáng (meterRise, meterSweep, meterTwinkle, meterFocus của web). */
 final class Luot: UIView {
     var n = 0, c = 0, mat = 0, thang = false
-    /** Đàn đang bay sau lần chạm vừa rồi: sao vừa dùng vẫn sáng và nhịp cho tới khi đàn dừng (spendingMove). */
-    var bay = false
+    /** Số sao đang sáng (0..3). */
+    var sao = 3
+    /** Lượt đang bay mà không thắng thì thua: sao sáng ngoài cùng nhịp cho tới khi đàn dừng (spendingMove). */
+    var sapTat = false
     /** Đang đứng chờ chạm tiếp (currentMove): ô sáng ngoài cùng nhịp và có gạch chân. */
     var cho = false
     /** Màn dạy (bản 21/12): 3 sao + một đốm cho mỗi lần chạm theo kịch bản; hết đốm từ phải sang trái. */
@@ -336,10 +339,10 @@ final class Luot: UIView {
             let laSao = i < 3, w = laSao ? S : D + 2 * dm, cx = x + w / 2
             x += w + gap
             tam.append(CGPoint(x: bounds.midX + (cx - bounds.midX) * k, y: bounds.midY + (cy - bounds.midY) * k))
-            let tieu = bay && !thang && laSao && i == c          // sao vừa dùng, đàn còn đang bay
-            let on = i < c || tieu
-            // màn dạy: chỉ đốm kế tiếp có gạch chân, không bao giờ là sao (lessonSteps của bản 21/12)
-            let chon = cho && !thang && on && i == c - 1 && !(day && laSao)
+            let tieu = sapTat && !thang && laSao && i == sao - 1
+            let on = i < (laSao ? sao : c)
+            // ô kế tiếp có gạch chân: đốm ngoài cùng, hết đốm thì sao ngoài cùng (màn dạy: không bao giờ là sao, lessonSteps của bản 21/12)
+            let chon = cho && !thang && on && (laSao ? c <= 3 && i == sao - 1 && !day : i == c - 1)
             if on && sangTu[i] < 0 { sangTu[i] = now }      // vừa sáng lại (lùi lại): mọc lại
             if !on && sangTu[i] >= 0 { sangTu[i] = -1; tatTu[i] = now }
             if laSao {
@@ -580,16 +583,17 @@ final class Hud {
         top.luot.day = day
         if day {
             let tong = 3 + Hud.buocDay(g.li), dung = max(0, min(tong - 3, g.taps))
-            top.luot.thang = g.winning; top.luot.n = tong; top.luot.bay = false; top.luot.mat = 0
+            top.luot.thang = g.winning; top.luot.n = tong; top.luot.sao = 3; top.luot.sapTat = false; top.luot.mat = 0
             top.luot.cho = !g.winning && !g.over
             top.luot.khoa = "\(g.loadId)|\(tong)"
             top.luot.c = g.winning ? 3 : tong - dung
             top.luot.accessibilityLabel = Chu.T("day_luot", ["a": dung, "b": tong - 3])
             top.luot.setNeedsDisplay()
         } else if n > 0 {
-            top.luot.thang = g.winning; top.luot.n = n; top.luot.bay = g.luotBay; top.luot.cho = g.luotCho; top.luot.khoa = "\(g.loadId)|\(n)"
-            top.luot.c = g.winning ? min(3, g.stars()) : max(0, min(n, g.sparks)); top.luot.mat = g.lostTaps
-            top.luot.accessibilityLabel = g.winning ? Chu.T("a_sao", ["n": top.luot.c]) : Chu.T("a_con", ["a": top.luot.c, "b": n])
+            let con = max(0, min(n, g.sparks))
+            top.luot.thang = g.winning; top.luot.n = 3 + g.domTong; top.luot.sao = g.saoHien(); top.luot.sapTat = g.saoSapTat; top.luot.cho = g.luotCho; top.luot.khoa = "\(g.loadId)|\(n)"
+            top.luot.c = 3 + g.domHien; top.luot.mat = g.lostTaps
+            top.luot.accessibilityLabel = g.winning ? Chu.T("a_sao", ["n": top.luot.sao]) : Chu.T("a_con", ["a": con, "b": n])
             top.luot.setNeedsDisplay()
         }
         bottom.day = day

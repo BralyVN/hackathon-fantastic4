@@ -365,13 +365,25 @@ final class GameView: UIView {
 
     /** Số sao: thắng đúng số chạm ít nhất = 3 sao, thừa 1 chạm = 2 sao, thừa nữa = 1 sao, ở mọi bản chơi. Đã mua thêm đốm thì 1 sao. */
     func stars() -> Int {
-        if them > 0 { return 1 }
-        if han > 0 { return max(1, min(3, sparks - tang2 + ban.bu)) }
+        if han > 0 { return ban.sao(con: sparks, tang: tang2, mua: them > 0) }
         let p = ban.par
         let three = p < 8 ? p + 1 : p < 12 ? p + 2 : p + 3
         let two = Int(ceil(Double(p) * 1.6)) + 1
         return taps <= three ? 3 : taps <= two ? 2 : 1
     }
+
+    /** Số sao sáng trên thanh lượt: thắng ở lượt này được bấy nhiêu, nên lúc thắng sao không nhảy. Hết lượt mà chưa thắng: 0. */
+    func saoHien() -> Int { Engine.won(S) ? stars() : rest && sparks < 1 ? 0 : saoKhi(sparks) }
+    private func saoKhi(_ con: Int) -> Int { ban.sao(con: con, tang: tang2, mua: them > 0) }
+    /** Số đốm tròn sáng khi còn con lượt: hết đốm (đủ số chạm ít nhất, cộng lượt được tặng) rồi mới tới sao. Đã mua thêm: một sao là lượt cuối, còn lại là đốm. */
+    private func domKhi(_ con: Int) -> Int { max(0, con - (them > 0 ? 1 : ban.du)) }
+    var domHien: Int { domKhi(sparks) }
+    /** Tổng số ô đốm tròn của ván. */
+    var domTong: Int { domKhi(han) }
+    /** Ô của thanh lượt vừa dùng cho lần chạm này (0..2 là sao): đốm ngoài cùng, hết đốm thì sao ngoài cùng. */
+    var oVuaDung: Int { let d = domKhi(sparks + 1); return d > 0 ? 2 + d : max(0, saoKhi(sparks + 1) - 1) }
+    /** Đang bay ở lượt cuối: không thắng là thua, sao ngoài cùng nhịp sáng. */
+    var saoSapTat: Bool { luotBay && sparks < 1 }
 
     func canUndo() -> Bool {
         if coDay { return dayLui && !stack.isEmpty }

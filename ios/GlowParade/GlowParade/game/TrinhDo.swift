@@ -14,6 +14,8 @@ struct BanChoi {
     let i: Int, map: [String], par: Int, ket: Bool, du: Int, kv: Double, ten: String
     /** Số sao bù khi lượt dư ít hơn 3: thắng đúng par chạm vẫn 3 sao, mỗi chạm thừa bớt 1 sao như màn thường. */
     var bu: Int { max(0, 3 - du) }
+    /** Số sao nếu thắng khi còn con lượt: đúng số chạm ít nhất 3 sao, thừa 1 chạm 2 sao, thừa nữa 1 sao. tang: lượt được tặng (không làm tăng sao); mua thêm thì 1 sao. */
+    func sao(con: Int, tang: Int, mua: Bool) -> Int { mua ? 1 : max(1, min(3, con - tang + bu)) }
 }
 
 final class TrinhDo {
