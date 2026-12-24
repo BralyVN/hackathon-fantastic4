@@ -66,9 +66,10 @@ enum Prefs {
     /** Bản thử -khongLuu 1: chép tiến độ sang kho tạm rồi dùng kho đó, để tự chơi đo máy mà không đụng tiến độ thật. */
     static let ud: UserDefaults = {
         let that = UserDefaults.standard, ten = "gp-khong-luu"
-        guard that.bool(forKey: "khongLuu"), let tam = UserDefaults(suiteName: ten) else { return that }
+        guard that.integer(forKey: "khongLuu") > 0, let tam = UserDefaults(suiteName: ten) else { return that }
         tam.removePersistentDomain(forName: ten)
-        for (key, v) in that.dictionaryRepresentation() where key.hasPrefix("gp.") { tam.set(v, forKey: key) }
+        // -khongLuu 2: kho tạm trống, như người vừa cài app lần đầu
+        if that.integer(forKey: "khongLuu") != 2 { for (key, v) in that.dictionaryRepresentation() where key.hasPrefix("gp.") { tam.set(v, forKey: key) } }
         return tam
     }()
     #else

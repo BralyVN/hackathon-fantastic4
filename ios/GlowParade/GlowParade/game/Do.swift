@@ -8,7 +8,7 @@ import UIKit
  Repo public: không đưa GoogleService-Info.plist vào repo.
  */
 enum Do {
-    private static let ud = UserDefaults.standard
+    private static let ud = Prefs.ud
     private static var debug: Bool = {
         #if DEBUG
         return true
