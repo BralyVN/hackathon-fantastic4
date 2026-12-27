@@ -1,10 +1,14 @@
 import UIKit
+#if canImport(FirebaseCrashlytics)
+import FirebaseCrashlytics
+#endif
 
 /**
  Đo hành vi người chơi theo kế hoạch đo (docs/tracking-plan.md, PO duyệt P0 ngày 18/12/2026) — bản iOS của track/Do.kt.
  Tên sự kiện và tham số giữ đúng như Android để số liệu hai nền tảng gộp chung một bảng.
  Mọi sự kiện đi qua Do.su(): bản Debug in ra console ("[Do] ..."); app có Firebase (FirebaseAnalytics + GoogleService-Info.plist)
  thì gửi lên Firebase Analytics. Firebase được gọi qua runtime ObjC: build chưa có Firebase vẫn chạy, chỉ không gửi đi.
+ Crashlytics (báo lỗi văng app) khởi động cùng FirebaseApp.configure(); mỗi báo cáo kèm level đang chơi, màn hình đang mở và ngôn ngữ.
  Repo public: không đưa GoogleService-Info.plist vào repo.
  */
 enum Do {
@@ -57,6 +61,9 @@ enum Do {
                 unsafeBitCast(method_getImplementation(m), to: (@convention(c) (AnyClass, Selector, ObjCBool) -> Void).self)(f, sel, ObjCBool(b))
             }
         }
+        #if canImport(FirebaseCrashlytics)
+        if daCauHinh { Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(b) }
+        #endif
         if debug { print("[Do] gửi số liệu: \(b ? "bật, gửi \(giu.count) sự kiện đang giữ" : "tắt, bỏ \(giu.count) sự kiện đang giữ")") }
         if b { for (k, v) in tt { guiNguoi(k, v) }; for (ten, m) in giu { gui(ten, m) } }
     }
@@ -68,6 +75,12 @@ enum Do {
               Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else { return }
         let sel = NSSelectorFromString("configure")
         if app.responds(to: sel) { app.perform(sel); daCauHinh = true }
+    }
+    /** Ghi kèm vào báo cáo lỗi văng app: tình trạng lúc văng. Không có Firebase thì bỏ qua. */
+    static func khiVang(_ k: String, _ v: Any) {
+        #if canImport(FirebaseCrashlytics)
+        if daCauHinh && choGui { Crashlytics.crashlytics().setCustomValue(v, forKey: k) }
+        #endif
     }
     /** Lúc mở app lần đầu (giây kể từ 1970). */
     static func tMo() -> TimeInterval { ud.object(forKey: "do_t_mo") as? TimeInterval ?? Date().timeIntervalSince1970 }
@@ -93,6 +106,10 @@ enum Do {
         #if DEBUG
         if name == "game_open" || name == "notification_open" { NSLog("[Do] %@ %@", name, "\(m)") }   // print mất khi app được mở từ thông báo, nhật ký hệ thống thì còn
         #endif
+        if name == "level_start", let i = m["level"] { khiVang("level", i) }
+        #if canImport(FirebaseCrashlytics)
+        if daCauHinh && choGui { Crashlytics.crashlytics().log(name) }   // các sự kiện ngay trước lúc văng
+        #endif
         if daHoi { gui(name, m) } else if cho.count < 100 { cho.append((name, m)) }
     }
     private static func gui(_ name: String, _ m: [String: Any]) {
@@ -105,6 +122,7 @@ enum Do {
     static func nguoi(_ k: String, _ v: String?) {
         if debug { print("[Do] user_property \(k)=\(v ?? "nil")") }
         tt.updateValue(v, forKey: k)
+        if k == "app_language", let v = v { khiVang(k, v) }
         guiNguoi(k, v)
     }
     private static func guiNguoi(_ k: String, _ v: String?) {
@@ -118,6 +136,7 @@ enum Do {
     static func man(_ ten: String) {
         if ten == manNay { return }
         manNay = ten
+        khiVang("screen", ten)
         su("screen_view", ["screen_name": ten, "screen_class": ten])
     }
 

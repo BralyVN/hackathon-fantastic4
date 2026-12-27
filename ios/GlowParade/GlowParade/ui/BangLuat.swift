@@ -8,7 +8,7 @@ import AVFoundation
  *  Các tệp mp4 trong assets/vid quay từ chính app bằng cờ -quay (QuayLuat), không có chữ nên dùng chung cho mọi ngôn ngữ. */
 enum BangLuat {
     /** Màn (đếm từ 0) gặp từng luật mới, như LUAT_MOI của bản Android. */
-    static let LUAT_MOI: [Int: String] = [9: "mang", 10: "tim", 15: "xanh", 30: "gio", 40: "mui", 50: "cong", 60: "vong", 70: "tach", 80: "nen"]
+    static let LUAT_MOI: [Int: String] = [9: "mang", 10: "tim", 15: "xanh", 30: "gio", 40: "mui", 1: "cong", 2: "vong", 70: "tach", 80: "nen"]
     /** Khoá của năm bài Màn 1–5. Ba bài trong HOC_ROI vừa học xong ngay trong màn dạy nên không báo "mới". */
     static let BAI = ["t0", "doi", "mang", "nhuong", "mau"]
     private static let HOC_ROI: Set<String> = ["t0", "doi", "nhuong"]
@@ -22,7 +22,7 @@ enum BangLuat {
     }
     private static func top(_ app: AppHost) -> Int { max(app.current + 1, app.progress.soThang() + 1) }
     private static var B: [String: Any] { Chu.raw("the_l") as? [String: Any] ?? [:] }
-    private static func s(_ k: String) -> String { plain(B[k] as? String ?? "") }
+    static func s(_ k: String) -> String { plain(B[k] as? String ?? "") }
 
     /** Các bài đã mở, theo thứ tự gặp; co: các luật có trong màn đang chơi (GameView.coTrongMan). */
     static func ds(_ app: AppHost, co: Set<String>) -> [The] {
@@ -31,7 +31,7 @@ enum BangLuat {
         func t(_ k: String) -> String { plain(Chu.T(k)) }
         let bai = B["bai"] as? [String] ?? [], ten = B["ten_"] as? [String: Any] ?? [:]
         var out = [The]()
-        for i in 0..<min(5, max(1, top)) {
+        for i in 0..<min(5, max(1, top)) where (i != 2 && i != 4) || top >= 10 {   // mạng nhện và ghép màu: từ Level 10
             var phu: String?
             if i == 2 && mo("mang") { phu = t("lm_mang") }
             // Công thức dùng khoảng trắng không ngắt: mỗi công thức không gãy giữa chừng, dấu chấm nằm cuối dòng

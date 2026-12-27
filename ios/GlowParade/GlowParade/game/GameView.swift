@@ -13,6 +13,9 @@ protocol GameHost: AnyObject {
     func outOfTaps(_ mau: [Int], _ thieu: Int, _ tang: Bool, _ tangDom: Bool)
     /** Thông báo ngắn nổi trên sân, tự tắt. */
     func bao(_ text: String)
+    func bao(_ text: String, _ giay: Double)
+    /** Tắt ngay thông báo đang hiện (người chơi vừa chạm đèn). */
+    func tatBao()
     /** Hết gợi ý mà còn đường: mời đổi hạt sương lấy 1 gợi ý. */
     func doiGoiY()
     /** Đang có thẻ (bảng) mở giữa màn hình. */
@@ -27,6 +30,8 @@ protocol GameHost: AnyObject {
     func dongHo()
     /** Tâm trên của nút Lùi lại, theo toạ độ của bàn chơi (bong bóng "Bấm Lùi lại" chỉ vào đó). */
     func nutLui() -> CGPoint?
+    /** Tâm trên của nút Gợi ý, theo toạ độ của bàn chơi. */
+    func nutGoiY() -> CGPoint?
     /** Khoảng cách theo cỡ mê cung (§2.5): nang = nâng thanh nút dưới, gian = hạ ảnh đàn và thanh sao, dem = lề trên dưới của thông báo. */
     func khe(nang: CGFloat, gian: CGFloat, dem: CGFloat)
 }
@@ -83,7 +88,7 @@ final class GameView: UIView {
     private var hold: Hold?
     private var downLamp = -1
     private var glow: [CGFloat] = []
-    /** lampLight[] của bản 21/12: đèn đã chạm trong lượt này tắt đi (bị pha mất màu, bị thay) vẫn giữ 59% sáng, đèn hỏng 24%. */
+    /** Độ sáng của thân đèn. Đèn tắt (chạm đèn khác cùng màu, đàn đã về hay đã pha màu) thì tối hẳn như lúc chưa bật; bản 21/12 còn giữ 59% sáng. */
     private var lampLight: [CGFloat] = []
     private var shake: [CGFloat] = []
     private var pressAt: [Double] = []
@@ -422,16 +427,22 @@ final class GameView: UIView {
     var saoSapTat: Bool { luotBay && sparks < 1 }
 
     func canUndo() -> Bool {
-        if coDay { return dayLui && !stack.isEmpty }
-        if led { return !stack.isEmpty }
+        if coDay && !tuLam { return dayLui && !stack.isEmpty }
+        if led { return !stack.isEmpty && winT < 0 }
         // §2.6 bản 21/12: vướng mạng vẫn lùi được (và vẫn tính một lần lùi); còn lại hết lượt hay đã xong ván thì khoá
         return !stack.isEmpty && luiCon >= 1 && (Engine.lost(S) || !(over || (han > 0 && sparks < 1)))
     }
-    func canHint() -> Bool { !coDay && !Engine.won(S) && !(han > 0 && sparks < 1 && rest) && !winning }
-    func undoPulse() -> Bool { coDay ? false : nhayLui || (over && Engine.lost(S) && canUndo()) }
+    func canHint() -> Bool { (!coDay || tuLam) && !Engine.won(S) && !(han > 0 && sparks < 1 && rest) && !winning }
+    func undoPulse() -> Bool { coDay && !tuLam ? false : nhayLui || (over && Engine.lost(S) && canUndo()) }
     /** Đang có bàn tay chỉ đèn (gợi ý): nút Gợi ý không lắc nữa. */
     var dangChi: Bool { cue >= 0 }
     func resetPulse() -> Bool { !led && nhayLai }
+    /** Level 2–5: nút Gợi ý nhắc khi đứng yên 3 giây, chạm nhầm 2 lần hoặc đã chạm quá số lần ít nhất. */
+    func hintPulse() -> Bool {
+        tuLam && !D.cho && (D.nhac || D.sai >= 2 || taps > ban.par) && cue < 0 && !nhayLui && !over && canHint()
+    }
+    /** Người chơi đã từng bấm Gợi ý: biết nút đó là gì rồi, từ đó nút vừa nhấp nháy vừa rung, không hiện lời giới thiệu (user 27/12). */
+    var bietGoiY: Bool { Prefs.has("day_goiy") }
     /** Màn dạy đang ở bước bấm Lùi lại: phím Lùi lại có bàn tay chỉ. */
     var dayTayLui: Bool { dayLui }
 
@@ -487,6 +498,7 @@ final class GameView: UIView {
         thuVao = time
         #endif
         L = Engine.parse(banDo)
+        nhipCu = GameView.MAN_NHIP_CU.contains(li) && banDo == levels[li].map
         BoTri.dat(L, li)
         S = Engine.start(L)
         taps = 0; mat = 0; stack.removeAll(); nhayLui = false; nhayLai = false; over = false; rest = true; stuckT = 0; acc = 0; winT = -1; outT = -1
@@ -555,6 +567,9 @@ final class GameView: UIView {
 
     private func lampFoot(_ l: Lamp) -> CGPoint { BoTri.chan(l) }
     private func lampBody(_ l: Lamp) -> CGPoint { BoTri.than(l, li) }
+    /** Màn có nến, đồng hồ hay ô công thức: đàn lượn qua thì né ra. */
+    private var coVatTranh: Bool { L.hanMax > 0 || L.coNen || !choCT.isEmpty }
+    private func tranhNhan(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> CGPoint { BoTri.tranhNhan(L, li, cs, x, y, z) { [unowned self] in self.unmixed($0.c) } }
     /** Chỗ viên công thức màu của từng đèn màu pha (tâm và nửa chiều cao, tính bằng ô). */
     private var choCT = [Int: (x: CGFloat, y: CGFloat, h: CGFloat)]()
 
@@ -573,8 +588,10 @@ final class GameView: UIView {
     private func tinhKhung(_ L: Level, _ li: Int, day led: Bool) -> Khung {
         func cx(_ i: Int) -> CGFloat { CGFloat(i % L.W) + 0.5 }
         // khung bàn chơi bản 22/12 (layout của web): lấp gần hết bề ngang, chừa chỗ cho mũ nấm và ống khói phía trên
-        let vw = bounds.width, vh = bounds.height - padTop - padBottom, W = CGFloat(L.W), H = CGFloat(L.H), nha = cx(L.front)
-        let dx = L.lamps.map { lampFoot($0).x }, nen = L.lamps.filter { $0.nen }.map { lampFoot($0).x + CGFloat($0.ben) * BoTri.lechNen($0) }
+        // Level 2–5: chừa chỗ dưới mê cung cho bong bóng chữ (hai dòng) đứng trên hàng nút, để không che đom đóm
+        let vw = bounds.width, vh = bounds.height - padTop - padBottom - (led && li > 0 ? px(78) : 0), W = CGFloat(L.W), H = CGFloat(L.H), nha = cx(L.front)
+        func khungX(_ l: Lamp) -> CGFloat { l.khungX.map { CGFloat($0) } ?? lampFoot(l).x }
+        let dx = L.lamps.map(khungX), nen = L.lamps.compactMap { l in l.cho.map { khungX(l) + (l.phia == 0 && $0.dir < 0 ? -0.49 : 0.60 * CGFloat($0.dir)) } }
         let xa = min(L.lamps.contains { $0.han > 0 && lampFoot($0).x < 1 } ? -0.04 : 0.25, (dx.min() ?? 1) - 0.54, (nen.min() ?? 1) - 0.36)
         let xb = max(W - (L.lamps.contains { $0.han > 0 && lampFoot($0).x > W - 1 } ? -0.04 : 0.25), (dx.max() ?? 0) + 0.54, (nen.max() ?? 0) + 0.36)
         var n = min(vw / (xb - xa), vh / (H + 1), dp(62)), nox = (vw - n * (xa + xb)) / 2
@@ -593,12 +610,12 @@ final class GameView: UIView {
 
     func layoutBoard() {
         guard L != nil, bounds.width > 10 else { return }
-        let vw = bounds.width, k = tinhKhung(L, li, day: led)
+        let k = tinhKhung(L, li, day: led)
         host?.khe(nang: k.nang, gian: k.gian, dem: k.dem)
         let doi = k.n != cs || k.ox != ox || k.oy != oy || lopDay.goc.frame != bounds
         cs = k.n; ox = k.ox; oy = k.oy
         choCT.removeAll()
-        for (j, l) in L.lamps.enumerated() where (1...3).contains(where: { f in Engine.MIX[f]![2] == l.c && L.flo.contains(f) }) { choCT[j] = BoTri.congThuc(L, l, li, cs: cs, ox: ox, vw: vw) }
+        for (j, l) in L.lamps.enumerated() where (1...3).contains(where: { f in Engine.MIX[f]![2] == l.c && L.flo.contains(f) }) { choCT[j] = BoTri.congThuc(l, li, cs: cs) }
         if doi { lopDay.khung(bounds); veLaiDay() }
         requestBake()
     }
@@ -649,7 +666,8 @@ final class GameView: UIView {
         if coDay && !choCham(j) { return }
         if ccChan(j) { return }
         if han > 0 && sparks < 1 { return }
-        if !Engine.can(L, S, j) { nope(j); return }
+        if !Engine.can(L, S, j) { nope(j); if tuLam { chamHong(j) }; return }
+        if coDay { host?.tatBao() }
         hienDomAn()   // chạm sớm khi đốm mới chưa kịp nảy ra: cho hiện luôn rồi mới trừ lượt
         stack.append((S.copy(), taps - mat, j)); nhayLui = false; nhayLai = false
         let next: [Int]? = rest && plan?.first == j ? Array(plan!.dropFirst()) : nil
@@ -688,6 +706,10 @@ final class GameView: UIView {
     func bamGoiY() {
         yenT = 0; lacGY = 0
         if !led { progress.tuBam += 1 }
+        if tuLam {
+            _ = GameView.dayLanDau("goiy"); tatCanh()
+            if nhayLui && !stack.isEmpty { host?.bao(Chu.T("mt_het", ["b": Chu.T("lui")]), 4); return }
+        }
         hint()
     }
 
@@ -704,8 +726,9 @@ final class GameView: UIView {
             if self.plan != nil { xong(); return }
             self.calc += 1
             let id = self.calc, Lc = self.L!, st = self.S.copy(), con = self.han > 0 ? self.sparks : 1_000_000_000
+            let diThong = self.li == 1   // Level 2: con vàng đi trước, con đỏ đang bị nó chắn
             self.worker.async {
-                let r = Engine.goiY(Lc, st, con: con)
+                let r = Engine.goiY(Lc, st, con: con, diThong: diThong)
                 DispatchQueue.main.async { if id == self.calc { self.plan = r.path; self.planCho = r.chan; xong() } }
             }
         }
@@ -729,6 +752,7 @@ final class GameView: UIView {
                     self.progress.dungGoi(self.li, k)
                     if moi { self.goiN += 1; Do.su("hint_used", ["level": self.li + 1, "pool": "level", "hints_left": max(0, self.goiCon), "taps": self.taps, "after_nudge": self.sauNhac]) }
                 }
+                if self.led { self.goiN += 1 }
                 self.host?.haptic("soft")
             } else { self.chiLui() }
             self.host?.hud()
@@ -792,19 +816,14 @@ final class GameView: UIView {
     }
 
     // ---------- màn dạy (day.js của web, bản 21/12) ----------
-    /** Một bước của bài dạy: y chiếu một khoảnh khắc (kèm ô của đèn khi cần), cham chạm đúng đèn ở ô (x, y), bay đợi đàn dừng, lui bấm Lùi lại. */
-    private enum Buoc { case y(String, [Int]?), cham([Int]), bay, lui }
+    /** Một bước của bài dạy: y chiếu một khoảnh khắc (kèm ô của đèn khi cần), cham chạm đúng đèn ở ô (x, y), bay đợi đàn dừng, lui bấm Lùi lại, tu tự chơi. */
+    private enum Buoc { case y(String, [Int]?), cham([Int]), bay, lui, tu }
     /**
-     Kịch bản 5 màn dạy. Theo bản đồ trong levels.json của iOS: màn 2 có đèn đầu ở ô (2, 1) như base 6.1
-     (bản web 21/12 đặt ở ô (1, 3)), nên chạm (2, 1) thay cho (1, 3); các màn còn lại giống hệt web.
+     5 level đầu "Mật thất" (user chốt 27/12/2026). Level 1 chỉ dạy "chạm đèn, đom đóm bay tới"; Level 2–5 tự chơi,
+     mắc ở đâu thì dạy ở đó đúng một lần (nhớ cả khi tắt app). Chữ không chặn tay: chạm đèn là chữ tắt, đom đóm bay ngay.
+     Ô ở Level 1 là ô của đèn duy nhất trong levels.json.
      */
-    private static let DAY: [[Buoc]] = [
-        [.y("muc", nil), .cham([5, 1]), .bay],
-        [.cham([2, 1]), .bay, .y("cua", nil), .cham([5, 3]), .bay],   // base 6.1 F1 (Android): dạy "phải bay qua ô trước cửa"
-        [.cham([2, 1]), .bay, .y("mac", nil), .lui, .cham([3, 7]), .bay, .y("duong", [2, 1]), .cham([2, 1]), .bay],
-        [.cham([3, 2]), .bay, .y("chan", nil), .cham([5, 2]), .bay, .y("con", nil), .cham([1, 2]), .bay],
-        [.y("thieu", [5, 1]), .cham([1, 7]), .bay, .y("cho", nil), .cham([5, 7]), .bay, .y("pha", nil), .cham([5, 1]), .bay],
-    ]
+    private static let DAY: [[Buoc]] = [[.cham([1, 1]), .bay], [.tu], [.tu], [.tu], [.tu]]
     /** Mỗi khoảnh khắc chiếu bao lâu (giây); chưa hết thì chưa chạm được gì. */
     /// base 6.1 F16 (Android): mỗi khoảnh khắc chiếu dài thêm 1 giây để kịp đọc câu giải thích.
     private static let DAI: [String: Double] = ["muc": 1.1, "toiden": 1.1, "cua": 1.6, "mac": 1.2, "duong": 1.2, "chan": 1.5, "con": 1.0, "cho": 1.2, "pha": 1.3, "thieu": 1.6, "het": 0.9, "sang": 0.5].mapValues { $0 + 1 }
@@ -814,7 +833,9 @@ final class GameView: UIView {
     /** Một khoảnh khắc đang chiếu (d của web). */
     private struct Canh { var y: String; var k = -1, m = -1, j = -1, i = -1, c = -1, k2 = -1; var diem: [CGPoint] = []; var r: DuongCT? = nil }
     /** b: bước đang làm · t: giây đã qua trong bước · han: khoảnh khắc chiếu bao lâu · khoa: tới lúc nào mới nhận chạm · don: số chạm dồn · pha: vừa pha màu. */
-    private struct DayS { var b = 0; var t: Double = 0; var han: Double = 0; var khoa: Double = 0; var don = 0; var pha = false; var canh: Canh? = nil }
+    private struct DayS { var b = 0; var t: Double = 0; var han: Double = 0; var khoa: Double = 0; var don = 0; var pha = false; var canh: Canh? = nil
+        /** Phần tự chơi. cho: đang đợi đàn dừng · nhac: đã đứng yên 5 giây · sai: số lần chạm hỏng hoặc bị chắn · chieu: đang chiếu lời nhận xét. */
+        var cho = false; var nhac = false; var sai = 0; var chieu = false }
     private enum Soi { case k(Int), j(Int), i(Int), nha, diem([CGPoint]), tay(Int) }
     private var D = DayS()
     private let lopDay = LopDay()
@@ -823,6 +844,9 @@ final class GameView: UIView {
     private var dayOK = false
     private var coDay: Bool { led && dayOK }
     private var dayLui: Bool { if coDay, case .lui? = buoc() { return true }; return false }
+
+    /** Đang ở phần tự chơi của Level 2–5. */
+    private var tuLam: Bool { if coDay, case .tu? = buoc() { return true }; return false }
 
     private func buoc() -> Buoc? { coDay && D.b < GameView.DAY[li].count ? GameView.DAY[li][D.b] : nil }
     private func denO(_ o: [Int]) -> Int { L.lamps.firstIndex { $0.i == o[1] * L.W + o[0] } ?? -1 }
@@ -856,7 +880,7 @@ final class GameView: UIView {
             chieu(&d); D.canh = d; D.han = GameView.DAI[y] ?? 1
         case let .cham(o):
             let j = denO(o); cue = j; idleCue = 0; lopDay.xoa(); soi([.tay(j)])
-        case .lui, .bay:
+        case .lui, .bay, .tu:
             lopDay.xoa(); soi(nil)
         }
         host?.hud()
@@ -879,14 +903,57 @@ final class GameView: UIView {
         switch b {
         case .y: if D.t >= D.han { tiepBuoc() }
         case .bay: if dung && D.t > 0.4 { tiepBuoc() }
+        case .tu: buocTu(dung)
         default: break
         }
     }
+    // ---------- Level 2–5: tự chơi, mắc đâu dạy đó ----------
+    /** Lần đầu gặp điều k thì trả true và ghi nhớ; những lần sau trả false. */
+    private static func dayLanDau(_ k: String) -> Bool { if Prefs.has("day_" + k) { return false }; Prefs.set("day_" + k, 1); return true }
+    private func buocTu(_ dung: Bool) {
+        if D.chieu && time >= chuHet { D.chieu = false; soi(nil); lopDay.xoa() }
+        if D.cho && dung && D.t > 0.25 { nhanXet() }
+        else if !D.nhac && !D.cho && rest && D.t > 3 && cue < 0 && !nhayLui { D.nhac = true; host?.hud() }
+        if li == 1 && taps == 0 && rest && cue < 0 && goi <= 0.01 && !calmV { goi = 1 }   // Level 2, chưa chạm lần nào: các đèn bấm được sáng nhẹ
+    }
+    /** Tắt lời nhận xét đang chiếu. */
+    private func tatCanh() { chuHet = 0; D.chieu = false; D.t = 0; D.nhac = false; soi(nil); lopDay.xoa() }
+    private func noi(_ c: Canh) { var d = c; chieu(&d); D.canh = d; D.chieu = true; host?.hud() }
+    /** Đàn vừa dừng: hết đường thì chỉ nút Lùi lại; gặp chuyện chưa từng dạy thì dạy một lần. */
+    private func nhanXet() {
+        D.cho = false; D.t = 0
+        if Engine.won(S) { return }
+        if !Engine.lost(S) {
+            let r = Engine.solve(L, S.copy(), cap: 4000)
+            if r.path == nil && !r.cap {
+                nhayLui = !stack.isEmpty; ketN += 1
+                host?.bao(Chu.T("mt_het", ["b": Chu.T("lui")]), 4); host?.haptic("rigid"); host?.hud(); return
+            }
+            if S.s.contains(where: { $0.st == St.MAZE && $0.wait == 2 }), GameView.dayLanDau("cong") { host?.bao(Chu.T("mt_cong"), 4); host?.hud(); return }
+        }
+        var d = xet()
+        if d.y == "mac" || d.y == "chan" { D.sai += 1 }
+        if !["mac", "chan", "cho"].contains(d.y), let k = S.s.firstIndex(where: { $0.st == St.MAZE && $0.n < 0 && L.nb[L.front].contains($0.c) }) { d = Canh(y: "cua"); d.k = k }
+        if ["mac", "chan", "cho", "cua"].contains(d.y), GameView.dayLanDau(d.y) { noi(d) } else { host?.hud() }
+    }
+    /** Chạm vào đèn không gọi được đom đóm nào. */
+    private func chamHong(_ j: Int) {
+        if !rest || D.cho { return }
+        D.sai += 1; D.t = 0
+        if Engine.hong(L, S, j) { host?.bao(Chu.T("mt_tat"), 1.8) }
+        else {
+            let c = L.lamps[j].c, h = hoaCua(c)
+            let y = Engine.lit(S, j) ? "sang" : h.i >= 0 && !S.s.contains(where: { $0.st == St.MAZE && $0.q == c }) ? "thieu" : "het"
+            if GameView.dayLanDau(y) { var d = Canh(y: y); d.j = j; noi(d); return }
+        }
+        host?.hud()
+    }
     /** Bước này có được ấn vào đèn không (duocAn của web). */
-    private func duocAn() -> Bool { if case .cham? = buoc() { return true }; return false }
+    private func duocAn() -> Bool { if case .cham? = buoc() { return true }; return tuLam }
     /** Khoá nhịp: chạm sai, hoặc chạm lúc đang chiếu, thì phải ngừng tay một nhịp mới chạm tiếp được; chạm dồn 4 lần thì hiện đồng hồ cát. */
     private func choCham(_ j: Int) -> Bool {
         if winT >= 0 || over { return false }
+        if tuLam { return true }
         let khoa = time < D.khoa
         var nhan = false
         if case let .cham(o)? = buoc() { nhan = denO(o) == j }
@@ -896,8 +963,13 @@ final class GameView: UIView {
         if duocAn() { shake[j] = 0.6; sfx.play("off", pan: pan(L.lamps[j].i), vol: 0.6); host?.haptic("rigid") }
         return false
     }
-    private func daCham(_ j: Int) { if case .cham? = buoc() { tiepBuoc() } }
-    private func daLui() { soi(nil); lopDay.xoa(); if dayLui { tiepBuoc() } }
+    private func daCham(_ j: Int) {
+        if tuLam { tatCanh(); D.cho = true } else if case .cham? = buoc() { tiepBuoc() }
+    }
+    private func daLui() {
+        if tuLam { tatCanh(); D.cho = false; host?.tatBao(); return }
+        soi(nil); lopDay.xoa(); if dayLui { tiepBuoc() }
+    }
 
     /** Nhìn thế cờ lúc đàn vừa dừng: chuyện gì đã xảy ra (xet của web). */
     private func xet() -> Canh {
@@ -1071,17 +1143,13 @@ final class GameView: UIView {
     }
 
     // ---------- base 6.1 F16 (Day.kt của Android): bong bóng chữ cạnh thứ đang được nói tới ----------
-    /** Câu và chỗ đứng của bong bóng: vi 0 = trên điểm neo, 1 = dưới, 2 = giữa trên cùng, 3 = trên nút Lùi lại. Toạ độ theo ô. */
+    /** Câu và chỗ đứng của bong bóng: vi 0 = trên điểm neo, 1 = dưới, 2 = giữa trên cùng, 3 = trên nút Lùi lại, 4 = giữa dưới cùng, 5 = trên nút Gợi ý. Toạ độ theo ô. */
     struct BongD { var text = NSAttributedString(); var x: CGFloat = 0; var y: CGFloat = 0; var vi = 2; var tay = false; var lech = false }
     private var chuY: Canh?
     private var chuHet: Double = 0
     /** Câu của từng bước theo màn ('-': lúc đàn đang bay thì ẩn chữ). */
     private static let CAU_BUOC: [[String]] = [
-        ["muc", "cham", "bay"],
-        ["cham", "-", "cua", "chamcu", "vaonha"],
-        ["cham", "-", "mac", "lui", "cham", "-", "duong", "cham", "-"],
-        ["cham", "-", "chan", "tranh", "-", "con", "cham", "-"],
-        ["thieu", "cham", "-", "cho", "cham", "-", "pha", "cham", "-"],   // 22/12 (§3): bước chạm chỉ nói "Chạm vào đèn …"; câu dài che mất đàn đỏ và ô hoa
+        ["cham", "bay"],
     ]
     private static let HEXB: [UIColor] = ["#FF5A5E", "#5FE08A", "#5CA9FF", "#FFDC5A", "#FF9A35", "#C98BFF"].map { UIColor(hex: $0) }
     private static var day5: [String: Any] { Chu.raw("day5") as? [String: Any] ?? [:] }
@@ -1149,12 +1217,10 @@ final class GameView: UIView {
             case "thieu", "het", "sang", "duong": return d.j >= 0 ? den(d.j) : nil
             case "cho", "pha": return d.i >= 0 ? o(d.i) : nil
             case "chan", "con":
-                if li == 3 {
-                    var n = dan(d.k); let m = d.y == "chan" && d.m >= 0 ? dan(d.m) : nil
-                    if let n0 = n, let m = m, m.y < n0.y { n = m }
-                    return n.map { BongD(x: $0.x, y: $0.y - 0.4, vi: 0, lech: true) }
-                }
-                return dan(d.k)
+                // đứng trên con cao hơn trong hai con, để không che con đang chắn
+                var n = dan(d.k); let m = d.y == "chan" && d.m >= 0 ? dan(d.m) : nil
+                if let n0 = n, let m = m, m.y < n0.y { n = m }
+                return n.map { BongD(x: $0.x, y: $0.y - 0.4, vi: 0, lech: true) }
             case "mac": return dan(d.k)
             default: return nil
             }
@@ -1173,6 +1239,11 @@ final class GameView: UIView {
         if winT >= 0 { return nil }
         let s = buoc(), k: String? = li < GameView.CAU_BUOC.count && D.b < GameView.CAU_BUOC[li].count ? GameView.CAU_BUOC[li][D.b] : nil
         var h = chuY != nil && time < chuHet ? cauKhac(chuY) : NSAttributedString()
+        if h.length == 0, tuLam {
+            if hintPulse() && !bietGoiY { return BongD(text: NSAttributedString(string: Chu.T("mt_goiy"), attributes: GameView.chuThuong), vi: 5) }
+            if cue >= 0 && rest { let b = lampBody(L.lamps[cue]); return BongD(text: cauDay("cham", m: L.lamps[cue].c), x: b.x, y: b.y - 0.62, vi: 0, tay: true) }
+            return nil   // Level 2–5 tự chơi: không hiện câu nhắc, chỉ còn bong bóng giới thiệu Gợi ý (user 27/12)
+        }
         if h.length == 0 {
             switch s {
             case let .cham(o)?: let j = denO(o); h = j >= 0 ? cauDay(k ?? "cham", m: L.lamps[j].c) : NSAttributedString()
@@ -1219,8 +1290,9 @@ final class GameView: UIView {
         let b = led ? (coDay ? bongDay() : nil) : ccBong()
         var neoPx = CGPoint(x: bounds.width / 2, y: 0)
         if let b = b {
-            if b.vi == 3 { neoPx = host?.nutLui() ?? CGPoint(x: bounds.width / 2, y: bounds.height - padBottom) }
-            else if b.vi != 2 { neoPx = CGPoint(x: ox + b.x * cs, y: oy + b.y * cs) }
+            if b.vi == 5 { neoPx = host?.nutGoiY() ?? CGPoint(x: bounds.width / 2, y: bounds.height - padBottom) }
+            else if b.vi == 3 { neoPx = host?.nutLui() ?? CGPoint(x: bounds.width / 2, y: bounds.height - padBottom) }
+            else if b.vi != 2 && b.vi != 4 { neoPx = CGPoint(x: ox + b.x * cs, y: oy + b.y * cs) }
         }
         bongV.cap(b, neo: neoPx, tren: padTop, duoi: bounds.height - padBottom, cs: cs, dt: dt)
     }
@@ -1412,7 +1484,7 @@ final class GameView: UIView {
         if UserDefaults.standard.integer(forKey: "choiDai") == 3 && !coDay { choiNguoi(dt); return }
         if UserDefaults.standard.integer(forKey: "choiDai") == 2 { return }   // -choiDai 2: chỉ ghi số đo, không tự chơi
         daiT += dt
-        if coDay {
+        if coDay && !tuLam {
             if case let .cham(o)? = buoc(), D.t > 1.0, rest { tap(denO(o)) }
             else if dayLui, D.t > 1.4 { lui(); host?.hud() }
             return
@@ -1494,6 +1566,11 @@ final class GameView: UIView {
         if m == 9 {   // -thuLop 9 -giuO <ô>: sau 1,2 giây giữ ngón tay trên đèn ở ô đó (xem trước đường bay)
             let o = UserDefaults.standard.integer(forKey: "giuO")
             if thuT > 1.2 && thuN == 0 && rest, let j = L.lamps.firstIndex(where: { $0.i == o }) { thuN = 1; hold = Hold(j: j, t0: now() - 1, show: true) }
+            return
+        }
+        if m == 13 {   // -thuLop 13 -bamO 38,15: chạm lần lượt đèn ở các ô đó, mỗi lượt cách 3 giây (số âm: bấm Lùi lại; 0: bấm Gợi ý)
+            let ds = (UserDefaults.standard.string(forKey: "bamO") ?? "").split(separator: ",").compactMap { Int($0) }
+            if thuT > 3, thuN < ds.count { let o = ds[thuN]; thuT = 0; thuN += 1; if o < 0 { lui(); host?.hud() } else if o == 0 { bamGoiY() } else if let j = L.lamps.firstIndex(where: { $0.i == o }) { tap(j) } }
             return
         }
         if m == 10 {   // -thuLop 10: tự làm theo bài dạy: bước chạm thì 1 giây sau chạm đúng đèn, bước Lùi lại thì 1,4 giây sau bấm
@@ -1597,6 +1674,10 @@ final class GameView: UIView {
             laKho("web")
             over = true; stuckT = led ? 0 : 1.7
             sfx.play("mac", pan: pan(w.c)); host?.haptic("mang"); host?.say(Chu.T("mang"), warn: true); host?.hud()
+            if !led && !Prefs.has("lm_mang") {
+                Prefs.set("lm_mang", 1); let id = loadId
+                after(2.1) { [weak self] in if let s = self, s.loadId == id, !s.over, !(s.host?.coThe() ?? false) { s.host?.bao(Chu.T("lm_mang"), 3.6) } }
+            }
         case "exit":   // tới ô trước cửa: cửa bắt đầu hút (pullThroughDoor)
             hut[k] = Hut(t: time)
             if li == 60, let c = cc, c.goc, c.b == 3 { ccSu("qcvao") }   // F43
@@ -1672,13 +1753,13 @@ final class GameView: UIView {
         time += dt
         if luotMo && !over { choiS += dt }
         if !over || S.s.contains(where: { $0.st == St.EXIT }) {
-            // có đàn nhảy qua vòng nấm thì nhịp chơi chậm lại (rate của PortalFX); đổi nhịp giữa chừng thì quy đổi phần dư
+            // đàn nhảy qua vòng nấm có số nhịp riêng (nhipNhay), đàn khác vẫn bay bình thường. Riêng màn nhipCu thì cả ván chậm lại; đổi nhịp giữa chừng thì quy đổi phần dư
             var r = nhipCong()
             acc += dt * r * (winT < 0 && r >= 1 ? GameView.NHIP_BAY : 1)   // PLAY_FLIGHT_RATE: chậm 7% khi không nhảy vòng
             while acc >= TICK {
                 acc -= TICK
                 let truoc = cc != nil && L.vong.count == 2 ? S.s.map { $0.c } : nil
-                let mv = Engine.step(L, S, K) { [weak self] e, k, m in self?.events(e, k, m) }
+                let mv = Engine.step(L, S, K, nhay: nhipNhay) { [weak self] e, k, m in self?.events(e, k, m) }
                 if let truoc = truoc { for k in S.s.indices where k < truoc.count { let a = truoc[k], b2 = S.s[k].c; if a != b2 && L.vong.contains(a) && L.vong.contains(b2) { ccSu("vong", ra: b2) } } }
                 if cc != nil && L.cong.contains(true) { let mo = Engine.moCong(L, S); if mo && !ccMo { ccSu("congmo") }; ccMo = mo }
                 if !mv && !rest { rest = true; if hintWait { hint() } else if led && !coDay { tuChi() } else { xetKet() }; host?.hud() }
@@ -1740,12 +1821,10 @@ final class GameView: UIView {
         nhaRung = max(0, nhaRung - CGFloat(dt) * 2.2)
         buocNha(CGFloat(dt))
         let fd = CGFloat(dt)
-        let daCham = stack.reduce(Set<Int>()) { $0.union([$1.2]) }   // litHistory: đèn đã chạm trong lượt này
         for j in L.lamps.indices {
             let t: CGFloat = Engine.lit(S, j) ? 1 : 0
             glow[j] += (t - glow[j]) * min(1, fd * (t > 0 ? 14 : 7))
-            let muc: CGFloat = t > 0 ? 1 : !daCham.contains(j) ? 0 : Engine.hong(L, S, j) ? 0.24 : 0.59
-            if j < lampLight.count { lampLight[j] += (muc - lampLight[j]) * (1 - exp(-fd * (muc > lampLight[j] ? 16 : 8))) }
+            if j < lampLight.count { lampLight[j] += (t - lampLight[j]) * (1 - exp(-fd * (t > lampLight[j] ? 16 : 8))) }
             shake[j] = max(0, shake[j] - fd)
         }
         buocSang(fd)
@@ -1972,7 +2051,7 @@ final class GameView: UIView {
         }
         let bx = n == -2 ? home.x : cx(n)
         let by = n == -2 ? home.y + 0.45 : cy(n)
-        let t = CGFloat(min(1, (Double(w.t) + (over && w.st != St.EXIT ? 0 : acc / TICK)) / Double(K)))
+        let t = CGFloat(min(1, (Double(w.t) + (over && w.st != St.EXIT ? 0 : acc / TICK)) / Double(nhipO(w))))
         if n == -2 {
             // 34% đầu thời gian bay tới đúng ô trước cửa, rồi xoắn ốc lên cửa
             let fx0 = cx(L.front), fy0 = cy(L.front)
@@ -2145,7 +2224,7 @@ final class GameView: UIView {
     }
 
     /** Đàn đang nhảy qua vòng nấm (bay tắt qua hai ô không liền nhau). */
-    private func dangNhay(_ w: Swarm) -> Bool { w.n >= 0 && abs(cx(w.n) - cx(w.c)) + abs(cy(w.n) - cy(w.c)) > 1.01 }
+    private func dangNhay(_ w: Swarm) -> Bool { Engine.dangNhay(L, w) }
 
     /** stepFlight8 của web: thân nhún theo nhịp cánh, đi qua ô và chỗ rẽ vẫn liền mạch. */
     private func bayNhac(_ dt: CGFloat) {
@@ -2169,7 +2248,7 @@ final class GameView: UIView {
             // bụi sáng rơi ở chóp bụng
             let z = d.z * (1 + 0.09 * l), tay = 0.0109 * 25.44 * GameView.CO_DOM * z
             var p = CGPoint(x: d.x + a.dx, y: d.y + a.dy - 0.06)
-            if L.hanMax > 0 { p = BoTri.tranhDongHo(L, li, cs, p.x, p.y, z * GameView.CO_DOM) }
+            if coVatTranh { p = tranhNhan(p.x, p.y, z * GameView.CO_DOM) }
             a.seed += 1
             let sd = a.seed * 2.399963, ux = cos(sd), uy = sin(sd)
             a.at = time + Double(0.033 + 0.008 * sin(sd * 1.7))
@@ -2576,9 +2655,16 @@ final class GameView: UIView {
     private func rampV(_ a: CGFloat, _ b: CGFloat, _ v: CGFloat) -> CGFloat { let u = clamp01((v - a) / (b - a)); return u * u * (3 - 2 * u) }
     private func curveV(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ p: CGFloat) -> CGFloat { rampV(a, b, p) * (1 - rampV(b, c, p)) }
 
-    /** Hệ số nhịp chơi: đang có đàn nhảy qua vòng thì K tick kéo dài thành 2,08 s. */
+    /** Màn 63 và 65: vài thế cờ đổi kết quả khi các đàn bay lệch nhịp, nên giữ cách cũ là cả ván chậm lại lúc có đàn nhảy. */
+    private static let MAN_NHIP_CU: Set<Int> = [62, 64]
+    private var nhipCu = false
+    /** Số nhịp của cú nhảy qua vòng nấm: đủ dài cho hiệu ứng 2,08 s. 0 là dùng K như ô thường. */
+    private var nhipNhay: Int { nhipCu ? 0 : max(K, Int((nhayGiay * GameView.NHIP_BAY / TICK).rounded())) }
+    private func nhipO(_ w: Swarm) -> Int { !nhipCu && dangNhay(w) ? nhipNhay : K }
+
+    /** Hệ số nhịp chơi ở màn nhipCu: đang có đàn nhảy qua vòng thì K tick kéo dài thành 2,08 s. */
     private func nhipCong() -> Double {
-        guard L.vong.count == 2, S.s.contains(where: { dangNhay($0) }) else { return 1 }
+        guard nhipCu, L.vong.count == 2, S.s.contains(where: { dangNhay($0) }) else { return 1 }
         return Double(K) * TICK / nhayGiay
     }
 
@@ -2591,7 +2677,7 @@ final class GameView: UIView {
             return
         }
         let w = S.s[k]; vaoVong = w.c
-        let p = clamp01(CGFloat((Double(w.t) + acc / TICK) / Double(K)))
+        let p = clamp01(CGFloat((Double(w.t) + acc / TICK) / Double(nhipO(w))))
         if congNam == nil || congNam!.k != k || congNam!.a != w.c {
             guard k < dau.count else { return }
             let d = dau[k], air = d.air
@@ -3017,7 +3103,7 @@ final class GameView: UIView {
         let h = hold; hold = nil
         let j = hit(boardPoint(t))
         if let h = h, h.out { /* đã xem trước và trượt ra: bỏ */ }
-        else if j >= 0 && j == downLamp, let h = h, h.show, !over, !coDay, duongXau(j) {
+        else if j >= 0 && j == downLamp, let h = h, h.show, !over, !coDay || tuLam, duongXau(j) {
             // đã giữ để xem trước mà đường đâm vào mạng: thả tay là huỷ, đàn không bay
             shake[j] = 0.45; sfx.play("off", pan: pan(L.lamps[j].i), vol: 0.5); host?.haptic("canh")
         } else if j >= 0 && j == downLamp { tap(j) }
@@ -3493,7 +3579,7 @@ final class GameView: UIView {
         // chạm vào đàn: đèn cùng màu sáng lên rồi tắt trong 0,76 s (fx.match của web); đang giữ đèn cũng sáng
         let tuoi = khop.map { $0.c == l.c ? time - $0.at : 10 } ?? 10
         let noi: CGFloat = tuoi < 0.76 && !dead ? (calmV ? 0.7 : sin(.pi * CGFloat(tuoi / 0.76))) : giu ? 0.64 : 0
-        let nay: CGFloat = calmV ? 0 : giu ? -0.067 * ease(CGFloat(now() - hold!.t0) / 0.076) : min(0.075, lampSp[safe: j]?.x ?? 0)
+        let nay: CGFloat = calmV ? 0 : giu ? -0.067 * ease(CGFloat(now() - hold!.t0) / 0.076) : min(l.han > 0 || (!led && !dead && unmixed(l.c)) ? 0.025 : 0.075, lampSp[safe: j]?.x ?? 0)   // đèn có nhãn trên đầu nảy nhẹ hơn
 
         chonTach(g, CGRect(x: f.x - 0.36, y: f.y - H + 0.02, width: 0.72, height: H))
         let bw = H / 1.34
@@ -3512,7 +3598,7 @@ final class GameView: UIView {
         let quay: CGFloat = !calmV && !dead && winT < 0 && Engine.lit(S, j) ? gl : 0
         g.saveGState()
         g.translateBy(x: f.x, y: f.y)
-        if !calmV && shake[j] > 0 { g.rotate(by: sin(shake[j] * 51) * shake[j] * 0.55) }
+        if !calmV && shake[j] > 0 { g.rotate(by: sin(shake[j] * 51) * shake[j] * (l.nen ? 0.045 : 0.55)) }
         g.scaleBy(x: 1 - nay * 0.49, y: 1 + nay)
         if quay > 0 { domQuay(g, l.c, H, CGFloat(tuPress), quay, truoc: false) }
         // vườn 1 dùng đèn tắt gốc; bốn vườn sau nền sẫm hơn nên dùng bản kính sáng lên (idleLamp8)
@@ -3529,16 +3615,9 @@ final class GameView: UIView {
         if quay > 0 { domQuay(g, l.c, H, CGFloat(tuPress), quay, truoc: true) }
         g.restoreGState()
         if !calmV && tuPress >= 0 && tuPress < 0.56 { vongCham(g, bd.x, bd.y, CGFloat(tuPress) / 0.56) }
-        if winT < 0 && !dead && lit < 0.01 && !Engine.lit(S, j) && !stack.contains(where: { $0.2 == j }) { saoKinh(g, l.c, bd.x, bd.y, H, j) }
+        if winT < 0 && !dead && lit < 0.01 && !Engine.lit(S, j) { saoKinh(g, l.c, bd.x, bd.y, H, j) }
         // đèn màu pha chưa có đàn thì hiện công thức hai màu trên đỉnh đèn
         if !dead && unmixed(l.c), let q = choCT[j], let m = (1...3).first(where: { Engine.MIX[$0]![2] == l.c }) {
-            let nap = BoTri.dinhNap(l, li)
-            if abs(q.x - nap.x) > 0.24 {
-                g.setLineCap(.round)
-                for (c, w) in [("#151733", 0.083), ("#ffe29d", 0.037)] as [(String, CGFloat)] {
-                    g.move(to: nap); g.addLine(to: CGPoint(x: q.x, y: q.y)); g.setStrokeColor(DuongTG.hx(c)); g.setLineWidth(w); g.strokePath()
-                }
-            }
             congThuc(g, q.x, q.y, q.h, Engine.MIX[m]![0], Engine.MIX[m]![1])
         }
         if l.nen { cayNen(g, l, j, dead, t) }
@@ -3613,8 +3692,8 @@ final class GameView: UIView {
         let ho = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: ["#ffefb5", "#d88a36", "#854222", "#eda84d"].map { DuongTG.hx($0) } as CFArray, locations: [0, 0.38, 0.74, 1])!
         g.drawLinearGradient(ho, start: CGPoint(x: 0, y: -h - 0.1 * h), end: CGPoint(x: 0, y: h + 0.1 * h), options: [])
         g.restoreGState()
-        for (c, X) in [(a, -h), (b, h)] {
-            let sc = 0.52 * h
+        for (c, X) in [(a, -1.035 * h), (b, 1.035 * h)] {
+            let sc = 0.58 * h
             blit(g, dots[c], X, 0, sc * 2.2, 0.51)
             let lt = LIT[c].rgbArray0, nh: [CGFloat] = (0..<3).map { lt[$0] + ([255, 250, 232][$0] / 255 - lt[$0]) * 0.08 }
             g.saveGState(); g.translateBy(x: X, y: 0); g.scaleBy(x: sc, y: sc); g.setLineJoin(.round)
@@ -3622,14 +3701,18 @@ final class GameView: UIView {
             g.addPath(GameView.HINH[c]); g.setFillColor(UIColor(red: nh[0], green: nh[1], blue: nh[2], alpha: 1).cgColor); g.fillPath()
             g.restoreGState()
         }
-        g.setStrokeColor(DuongTG.hx("#ffedc0")); g.setLineWidth(0.15 * h)
-        g.move(to: CGPoint(x: -0.2 * h, y: 0)); g.addLine(to: CGPoint(x: 0.2 * h, y: 0)); g.move(to: CGPoint(x: 0, y: -0.2 * h)); g.addLine(to: CGPoint(x: 0, y: 0.2 * h)); g.strokePath()
+        let tay = 0.245 * h
+        g.setStrokeColor(DuongTG.hx("#fff3ce")); g.setLineWidth(0.19 * h)
+        g.move(to: CGPoint(x: -tay, y: 0)); g.addLine(to: CGPoint(x: tay, y: 0)); g.move(to: CGPoint(x: 0, y: -tay)); g.addLine(to: CGPoint(x: 0, y: tay)); g.strokePath()
         g.restoreGState()
     }
 
     /** Cây nến cạnh đèn nến; đèn đã dùng thì nến tắt, còn chấm bấc cháy. */
     private func cayNen(_ g: CGContext, _ l: Lamp, _ j: Int, _ hong: Bool, _ t: CGFloat) {
-        let f = lampFoot(l), x = f.x + CGFloat(l.ben) * BoTri.lechNen(l), y = f.y - 0.03
+        guard let n = l.cho else { return }
+        let sc = CGFloat(ChoNen.CO), x: CGFloat = 0, y: CGFloat = 0
+        g.saveGState(); defer { g.restoreGState() }
+        g.translateBy(x: n.a, y: n.b + 0.30 * sc); g.scaleBy(x: CGFloat(n.dir) * sc, y: sc * (shake[j] > 0 && hong && !calmV ? 1 + 0.08 * sin(shake[j] * 9) : 1)); g.translateBy(x: -0.005, y: -0.04)
         imgAt("nen", x - 0.26, y - 0.56, 0.53, 0.60, img: tinted("nen", hong ? [0.36, 0.38, 0.52] : [0.96, 0.95, 1]))
         if !hong { blit(g, dots[4], x, y - 0.48, 0.36, 0.5 * (calmV ? 0.8 : 0.75 + 0.25 * sin(t * 9 + CGFloat(j)) * sin(t * 5.3))) }
         else if glow[j] > 0.05 { blit(g, dots[4], x, y - 0.48, 0.30, 0.4 * glow[j]) }
@@ -3637,43 +3720,53 @@ final class GameView: UIView {
     }
     /** drawTimer8: viên đồng hồ cát và số lượt còn lại trên đỉnh đèn hẹn giờ; còn 1 lượt nhấp nháy đỏ, hết thì xám. */
     private func dongHoCat(_ g: CGContext, _ l: Lamp, _ j: Int, _ het: Bool, _ t: CGFloat) {
-        let r = BoTri.dongHo(l, li, cs), f = lampFoot(l), con = max(0, Engine.conGio(L, S, j)), gap = con == 1 && !het
+        let r = BoTri.dongHo(l, li, cs), con = max(0, Engine.conGio(L, S, j)), gap = con == 1 && !het
         let nhip = gap && !calmV ? 0.5 + 0.5 * sin(CGFloat(time) * 7) : 0, lat = CGFloat((time - latAt) / 0.5)
         let quay = lat > 0 && lat < 1 && !calmV && !het ? ease(lat) * .pi : 0
         g.saveGState()
-        if r.midY < f.y - 1 {
-            for (c, w) in [("#744122", 0.075), ("#ffcb69", 0.034)] as [(String, CGFloat)] {
-                g.move(to: CGPoint(x: f.x, y: r.midY)); g.addLine(to: CGPoint(x: f.x, y: f.y - 1)); g.setStrokeColor(DuongTG.hx(c)); g.setLineWidth(w); g.strokePath()
-            }
-        }
         g.translateBy(x: r.midX, y: r.midY); g.scaleBy(x: r.width / 100, y: r.width / 100)
+        let nua = 50 * r.height / r.width   // nửa cao của viên (rộng 100)
         func vien(_ e: CGFloat, _ dy: CGFloat, _ cs: [CGColor]) {
             g.saveGState()
-            g.addPath(CGPath(roundedRect: CGRect(x: -50 + e, y: -30 + e + dy, width: 100 - 2 * e, height: 60 - 2 * e), cornerWidth: 30 - e, cornerHeight: 30 - e, transform: nil))
+            g.addPath(CGPath(roundedRect: CGRect(x: -50 + e, y: -nua + e + dy, width: 100 - 2 * e, height: 2 * (nua - e)), cornerWidth: nua - e, cornerHeight: nua - e, transform: nil))
             if cs.count == 1 { g.setFillColor(cs[0]); g.fillPath() }
             else {
                 g.clip()
                 let q = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cs as CFArray, locations: (0..<cs.count).map { CGFloat($0) / CGFloat(cs.count - 1) })!
-                g.drawLinearGradient(q, start: CGPoint(x: 0, y: -30), end: CGPoint(x: 0, y: 30), options: [])
+                g.drawLinearGradient(q, start: CGPoint(x: 0, y: -nua), end: CGPoint(x: 0, y: nua), options: [])
             }
             g.restoreGState()
         }
         let h = DuongTG.hx
-        vien(-2, 2, [h("#160e29")])
-        vien(0, 0, (het ? ["#bfc6d5", "#626780"] : ["#ffedac", "#ffba59", "#b86429", "#ffcb76"]).map(h))
-        vien(4, 0, het ? [h("#2d3045")] : gap ? [h("#801431"), UIColor(188 + Int(26 * nhip), 44, 29).cgColor, h("#7d1229")] : ["#302449", "#111630", "#1e1730"].map(h))
-        let chu = "\(con)", at: [NSAttributedString.Key: Any] = [.font: GameView.chuDongHo(chu.count > 1 ? 28 : 33), .foregroundColor: UIColor(hex: het ? "#d6d9e3" : "#fff8dd")]
-        let str = NSAttributedString(string: chu, attributes: at), sz = str.size(), giua = (min(34, sz.width) + 7) / 2, z = 1 - 0.14 * pow(sin(quay), 2)
-        if let im = kit.img(het ? "gio1" : "gio0") {
-            g.saveGState(); g.translateBy(x: -giua, y: 0); g.rotate(by: quay)
-            im.veO(g, CGRect(x: -18 * z, y: -24 * z, width: 36 * z, height: 48 * z), .normal, 1); g.restoreGState()
-        }
-        str.draw(at: CGPoint(x: 19.5 - sz.width / 2, y: -sz.height / 2))
+        vien(0, 3, [UIColor(hex: "#0b0f28").withAlphaComponent(0.667).cgColor])
+        vien(0, 0, (het ? ["#bfc6d5", "#626780"] : ["#fff0b2", "#ffca63", "#e18a37"]).map(h))
+        vien(3.5, 0, het ? [h("#2d3045")] : gap ? [h("#801431"), UIColor(188 + Int(26 * nhip), 44, 29).cgColor, h("#7d1229")] : ["#293960", "#182445", "#10172f"].map(h))
+        // khoảng cách tính theo nét mực thật của chữ số, nên 1 và 6 cách đồng hồ như nhau
+        let chu = "\(con)", dong = CTLineCreateWithAttributedString(NSAttributedString(string: chu, attributes: [.font: HomeMoi.chu(chu.count > 1 ? 30 : 38), .foregroundColor: UIColor(hex: het ? "#d6d9e3" : "#fff9e6")]))
+        let muc = CTLineGetBoundsWithOptions(dong, .useGlyphPathBounds), rong = min(34, muc.width), z = 1 - 0.14 * pow(sin(quay), 2)
+        g.saveGState(); g.translateBy(x: -(rong + 10) / 2, y: 0); g.rotate(by: quay); g.scaleBy(x: 32 * z / 36, y: 32 * z / 36); GameView.hinhGio(g, het); g.restoreGState()
+        g.translateBy(x: (32 * 32 / 36 + 10) / 2, y: 0); g.scaleBy(x: muc.width > 34 ? 34 / muc.width : 1, y: -1)
+        g.textMatrix = .identity; g.textPosition = CGPoint(x: -muc.midX, y: -muc.midY); CTLineDraw(dong, g)
         g.restoreGState()
     }
-    private static func chuDongHo(_ c: CGFloat) -> UIFont {
-        let f = UIFont.systemFont(ofSize: c, weight: .black)
-        return f.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: c) } ?? f
+    /** timerIcon8: đồng hồ cát nét dày, hai bên để hở để nhìn rõ ở cỡ điện thoại; khung 36 × 48, tâm ở gốc. */
+    private static func hinhGio(_ g: CGContext, _ het: Bool) {
+        let h = DuongTG.hx, sang = h(het ? "#b5bdcf" : "#fff3c0")
+        let kinh = CGMutablePath(); kinh.move(to: CGPoint(x: -12, y: -16)); kinh.addLine(to: CGPoint(x: 12, y: -16))
+        func c(_ a: CGFloat, _ b: CGFloat, _ d: CGFloat, _ e: CGFloat, _ x: CGFloat, _ y: CGFloat) { kinh.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: a, y: b), control2: CGPoint(x: d, y: e)) }
+        c(12, -5, 5, -4, 3, 0); c(5, 4, 12, 5, 12, 16); kinh.addLine(to: CGPoint(x: -12, y: 16)); c(-12, 5, -5, 4, -3, 0); c(-5, -4, -12, -5, -12, -16); kinh.closeSubpath()
+        g.addPath(kinh); g.setFillColor(h("#683a20")); g.fillPath()
+        g.addPath(kinh); g.setLineJoin(.round); g.setLineWidth(3.2); g.setStrokeColor(sang); g.strokePath()
+        let cat = CGMutablePath(); cat.move(to: CGPoint(x: -9, y: -11)); cat.addLine(to: CGPoint(x: 9, y: -11)); cat.addQuadCurve(to: CGPoint(x: 1, y: -1), control: CGPoint(x: 8, y: -6))
+        cat.addLine(to: CGPoint(x: 1, y: 8)); cat.addLine(to: CGPoint(x: 9, y: 14)); cat.addLine(to: CGPoint(x: -9, y: 14)); cat.addLine(to: CGPoint(x: -1, y: 8)); cat.addLine(to: CGPoint(x: -1, y: -1))
+        cat.addQuadCurve(to: CGPoint(x: -9, y: -11), control: CGPoint(x: -8, y: -6)); cat.closeSubpath()
+        g.addPath(cat); g.setFillColor(h(het ? "#8490a8" : "#ffbf37")); g.fillPath()
+        g.setFillColor(sang); g.fill(CGRect(x: -8, y: -11, width: 16, height: 2.5))
+        let ray = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [sang, h(het ? "#d6dfec" : "#ffdf65"), h(het ? "#6e819c" : "#ffac30")] as CFArray, locations: [0, 0.5, 1])!
+        for y in [-19, 19] as [CGFloat] {
+            g.saveGState(); g.addPath(CGPath(roundedRect: CGRect(x: -16, y: y - 3.5, width: 32, height: 7), cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)); g.clip()
+            g.drawLinearGradient(ray, start: CGPoint(x: 0, y: y - 3.5), end: CGPoint(x: 0, y: y + 3.5), options: []); g.restoreGState()
+        }
     }
 
     /** Lối một chiều, nút đá, vòng nấm, cổng, hoa tách. */
@@ -4297,7 +4390,7 @@ final class GameView: UIView {
             let air = d.air, up = air?.lift ?? 0
             var x = d.x + (air?.dx ?? 0), y = d.y - 0.06 + (air.map { $0.dy } ?? nay) - (move ? 0 : 0.15 * len)
             let z = d.z * zz * (1 + up * 0.09) * (winB <= 0 ? GameView.CO_DOM : 1)
-            if L.hanMax > 0 && winB <= 0 { let p = BoTri.tranhDongHo(L, li, cs, x, y, z); x = p.x; y = p.y }
+            if coVatTranh && winB <= 0 { let p = tranhNhan(x, y, z); x = p.x; y = p.y }
             // quầng màu quanh bụng, nhịp theo ánh bụng; bản 22/12 bỏ bóng đổ dưới chân
             let nhip = Dom61.nhip(t, CGFloat(k) * 2.4 + CGFloat(c) * 1.4, calmV)
             if winB <= 0 {

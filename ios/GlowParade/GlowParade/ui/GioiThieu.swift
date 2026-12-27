@@ -196,7 +196,7 @@ final class GioiThieu: UIView {
         boQua.label.font = .systemFont(ofSize: px(16), weight: .black)
         let bw = max(px(84), boQua.label.intrinsicContentSize.width + px(30))
         cao(boQua, ht); boQua.frame = CGRect(x: px(15), y: sa.top + px(10), width: bw, height: ht)
-        cao(loa, ht); loa.frame = CGRect(x: W - px(15) - ht, y: sa.top + px(10), width: ht, height: ht)
+        cao(loa, ht); loa.frame = CGRect(x: W - sa.right - px(15) - ht, y: sa.top + px(10), width: ht, height: ht)
         let li = ht * 0.76   // 21/12: loa 76% nút
         loaAnh.frame = CGRect(x: (ht - li) / 2, y: (ht - li) / 2 - 1.5, width: li, height: li)
         // nút dưới cùng

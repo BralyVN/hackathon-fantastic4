@@ -123,6 +123,18 @@ final class Phim: UIControl {
         layer.add(a, forKey: "lac")
     }
     func dungLac() { layer.removeAnimation(forKey: "lac") }
+    /** Rung nhẹ lặp lại: rung 0,7 giây rồi nghỉ 1,1 giây. */
+    var rung = false {
+        didSet {
+            if rung == oldValue { return }
+            layer.removeAnimation(forKey: "rung")
+            if !rung { return }
+            let r: [CGFloat] = [0, -10, 10, -9, 9, -7, 7, -4, 0, 0], n = r.count - 1
+            let a = CAKeyframeAnimation(keyPath: "transform.rotation.z"); a.values = r.map { $0 * .pi / 180 }
+            a.keyTimes = (0...n).map { NSNumber(value: $0 == n ? 1 : Double($0) / Double(n - 1) * 0.39) }
+            a.duration = 1.8; a.repeatCount = .infinity; a.isRemovedOnCompletion = false; layer.add(a, forKey: "rung")
+        }
+    }
 }
 
 /** Mặt phím vàng vẽ bằng nét (.key8 của bản 21/12): mặt linear #ffd778 → #f9ac38 72% → #df751e + quầng #fff4b0 ở trên,
@@ -593,7 +605,7 @@ final class Hud {
     /** Vẽ lại theo ván đang chơi. chuaVuon: chưa ra khu vườn lần nào. */
     func update(_ g: GameView, chuaVuon: Bool, progress: Progress) {
         top.lvName.text = Chu.T("man", ["n": g.li + 1])
-        top.back.isHidden = chuaVuon && g.li < 5
+        if top.back.isHidden != (chuaVuon && g.li < 5) { top.back.isHidden = chuaVuon && g.li < 5; top.setNeedsLayout() }
         top.help.isHidden = chuaVuon && g.li == 0   // F30: Màn 1 lần đầu ẩn ?
         top.back.accessibilityLabel = Chu.T(chuaVuon ? "a_mantruoc" : "a_vuon")
         top.setChips(g.danMau(), day: g.isTutorial)
@@ -617,11 +629,14 @@ final class Hud {
             top.luot.accessibilityLabel = g.winning ? Chu.T("a_sao", ["n": top.luot.sao]) : Chu.T("a_con", ["a": con, "b": n])
             top.luot.setNeedsDisplay()
         }
-        bottom.day = day
+        // từ Level 2: Lùi lại, Gợi ý, Chơi lại hiện sẵn (mờ khi chưa dùng được); chỉ Level 1 còn hàng chấm
+        let day1 = day && g.li == 0
+        bottom.day = day1
         // 5 chấm, mỗi màn dạy một chấm: màn đang chơi vàng (thắng rồi thì xanh), màn đã có sao xanh, còn lại viền tối
         if day { bottom.dots.dots = (0..<Hud.SO_DAY).map { $0 == g.li ? (g.winning ? 0 : 1) : progress.stars($0) > 0 ? 0 : 2 } }
         let b = bottom
-        b.undo.pulse = g.undoPulse(); b.reset.pulse = g.resetPulse()
+        b.undo.pulse = g.undoPulse(); b.reset.pulse = g.resetPulse(); let nhac = g.hintPulse(), rung = nhac && g.bietGoiY && !UIAccessibility.isReduceMotionEnabled   // đã biết nút Gợi ý: vừa nhấp nháy vừa rung, không hiện lời (user 27/12); Giảm chuyển động: chỉ nhấp nháy
+        b.hint.pulse = nhac; b.hint.rung = rung
         if g.lacGY != lacGY {
             lacGY = g.lacGY
             // không lắc khi Reduce Motion, màn dạy, nút đang tắt, hoặc hết gợi ý mà không đủ sương đổi
@@ -631,11 +646,10 @@ final class Hud {
         // §2.5: đang lắc mà thắng / hết ván / vào màn dạy thì dừng lắc ngay (dungLac của web)
         if g.winning || g.over || day || g.dangChi { b.hint.dungLac() }
         b.undo.enable(g.canUndo()); b.hint.enable(g.canHint())
-        // màn dạy (.study8.day .tools8 button:disabled{visibility:hidden}): không có Chơi lại, phím chưa dùng được thì ẩn hẳn;
-        // tới bước Lùi lại thì có bàn tay chỉ và quầng sáng
-        b.undo.isHidden = day && !b.undo.isEnabled; b.hint.isHidden = day && !b.hint.isEnabled; b.reset.isHidden = day
-        b.dots.isHidden = !day || b.hint.isEnabled   // [data-k8=hint]:enabled ~ #bai{display:none}
-        b.reset.enable(!day && g.taps > 0)
+        // Level 1: không có Chơi lại, phím chưa dùng được thì ẩn hẳn
+        b.undo.isHidden = day1 && !b.undo.isEnabled; b.hint.isHidden = day1 && !b.hint.isEnabled; b.reset.isHidden = day1
+        b.dots.isHidden = !day1 || b.hint.isEnabled   // [data-k8=hint]:enabled ~ #bai{display:none}
+        b.reset.enable(!day1 && g.taps > 0 && !(day && g.winning))
         b.undo.tayChi = g.dayTayLui
         let gc = g.goiCon
         if !day && gc >= 0 {
@@ -680,6 +694,9 @@ final class TopBar: UIView {
     static var cao: CGFloat { Dp.man.height <= 740 ? 133 : px(148) }
     /** --extra-air: trời rộng thì hàng đàn hạ nửa khoảng này, thanh sao hạ cả khoảng. */
     var gian: CGFloat = 0 { didSet { if gian != oldValue { setNeedsLayout() } } }
+
+    /** Bề ngang bị lỗ camera chiếm ở hai mép (iPhone Duo gập); máy khác là 0. */
+    var le: (trai: CGFloat, phai: CGFloat) = (0, 0) { didSet { if le != oldValue { setNeedsLayout() } } }
 
     func dung() {
         lvName.font = UIFont.systemFont(ofSize: dp(25), weight: .black); lvName.textColor = UIColor(255, 240, 203); lvName.textAlignment = .center
@@ -731,12 +748,14 @@ final class TopBar: UIView {
         // bản 21/12: vùng chạm 48×48, mặt phím nhỏ lại theo --face-size; lề ngang --hud-inset 16 (màn ≤ 350: 10), trên --nav-top 9 (màn thấp ≤ 740: 6)
         let W = bounds.width, p: CGFloat = W <= 350 ? 10 : px(16), y1: CGFloat = Dp.man.height <= 740 ? 6 : px(9)
         let o: CGFloat = px(48), khe = (0.05 * W - 16).clamped(0, px(5))
-        back.frame = CGRect(x: p, y: y1, width: o, height: o)
-        snd.frame = CGRect(x: W - p - o, y: y1, width: o, height: o)
-        help.frame = CGRect(x: snd.frame.minX - khe - o, y: y1, width: o, height: o)
+        back.frame = CGRect(x: le.trai + p, y: y1, width: o, height: o)
+        snd.frame = CGRect(x: W - le.phai - p - o, y: y1, width: o, height: o)
+        // bên phải mất chỗ vì lỗ camera thì nút Luật sang bên trái, để tên level vẫn đứng giữa
+        let sangTrai = le.phai > 0
+        help.frame = CGRect(x: sangTrai ? (back.isHidden ? back.frame.minX : back.frame.maxX + khe) : snd.frame.minX - khe - o, y: y1, width: o, height: o)
         lvName.font = UIFont.systemFont(ofSize: (0.09 * W - 8).clamped(17, px(25)), weight: .black)
-        let le = max(back.frame.maxX, W - help.frame.minX) + 4
-        lvName.frame = CGRect(x: le, y: y1, width: max(0, W - 2 * le), height: o)
+        let ben = max(sangTrai ? help.frame.maxX : back.frame.maxX, W - (sangTrai ? snd : help).frame.minX) + 4
+        lvName.frame = CGRect(x: ben, y: y1, width: max(0, W - 2 * ben), height: o)
         // .slot8: ô 46×41, ảnh 47, cách nhau 2 (màn thấp ≤ 740: ô 41×35, ảnh 41)
         let thap = Dp.man.height <= 740, n = chipViews.count, co: CGFloat = thap ? 35 : px(41), sz: CGFloat = thap ? 41 : px(47)
         chips.frame = CGRect(x: p, y: y1 + o + (thap ? -4 : px(2)) + gian / 2, width: W - 2 * p, height: co)

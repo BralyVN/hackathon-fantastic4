@@ -25,8 +25,9 @@ final class Lamp {
     var han = 0          // đèn hẹn giờ: tắt hẳn sau bấy nhiêu lần chạm (0 = không)
     var nen = false      // đèn nến: chỉ bật được một lần
     var hx = 0, hy = 0, w = -1   // hướng hàng rào treo đèn và ô hàng rào
-    // chỗ đứng trên hình (BoTri.dat, không thuộc luật chơi): chân đèn, bên treo cây nến
-    var chanX: Double = 0, chanY: Double = 0, ben: Double = 1
+    // chỗ đứng trên hình (BoTri.dat, không thuộc luật chơi): chân đèn, cây nến, có ô công thức không, mốc canh khung bàn chơi
+    var chanX: Double = 0, chanY: Double = 0
+    var cho: ChoNen?, coCT = false, khungX: Double?
     /** Bên treo đèn trên hình (BoTri.dat): -1 trái, 1 phải, 0 phía trên ô. Có thể khác hx, vì chỗ vẽ còn phải tránh vật khác. */
     var phia = 0
     init(_ c: Int, _ i: Int) { self.c = c; self.i = i }
@@ -284,9 +285,14 @@ enum Engine {
     /** Sự kiện trong một nhịp: "stuck", "exit", "home", "hold", "mix" (m = đàn nhập vào), "tach" (m = đàn mới sinh). */
     typealias Events = (_ e: String, _ k: Int, _ m: Int) -> Void
 
-    /** Chạy 1 nhịp. K = số nhịp để bay hết 1 ô. Trả về true nếu còn chuyển động. */
+    /** Đàn đang nhảy giữa hai vòng nấm (hai vòng không liền nhau). */
+    static func dangNhay(_ L: Level, _ w: Swarm) -> Bool {
+        w.n >= 0 && L.vong.count == 2 && L.vong.contains(w.c) && L.vong.contains(w.n) && abs(w.n % L.W - w.c % L.W) + abs(w.n / L.W - w.c / L.W) > 1
+    }
+
+    /** Chạy 1 nhịp. K = số nhịp để bay hết 1 ô; nhay = số nhịp cho riêng cú nhảy qua vòng nấm (0: như một ô thường). Trả về true nếu còn chuyển động. */
     @discardableResult
-    static func step(_ L: Level, _ S: GameState, _ K: Int, _ ev: Events? = nil) -> Bool {
+    static func step(_ L: Level, _ S: GameState, _ K: Int, nhay: Int = 0, _ ev: Events? = nil) -> Bool {
         var mv = false
         for k in S.s.indices {
             let w = S.s[k]
@@ -301,7 +307,7 @@ enum Engine {
             } else if w.st == St.MAZE && w.n >= 0 {
                 mv = true
                 w.t += 1
-                if w.t >= K {
+                if w.t >= (nhay > 0 && dangNhay(L, w) ? nhay : K) {
                     w.c = w.n; w.n = -1; w.t = 0
                     let f = L.flo[w.c]
                     if L.web[w.c] { w.st = St.STUCK; ev?("stuck", k, -1) }
@@ -456,7 +462,8 @@ enum Engine {
     }
 
     /** Gợi ý từ thế đang đứng yên: đường về ngắn nhất, tránh bước đầu rơi vào đàn đang bị chắn. */
-    static func goiY(_ L: Level, _ S0: GameState, con: Int = 1_000_000_000, dai: Int = 1) -> Solution {
+    /// diThong: mọi bước đầu đều bị chắn thì chọn con tự đi tới nơi (tự đè nút mở cổng), không chỉ con phải đứng chờ con khác.
+    static func goiY(_ L: Level, _ S0: GameState, con: Int = 1_000_000_000, dai: Int = 1, diThong: Bool = false) -> Solution {
         let r = solve(L, S0, cap: 250000)
         guard let p = r.path, !p.isEmpty else { return r }
         let a = settle(L, S0.copy(), 1)
@@ -468,6 +475,13 @@ enum Engine {
             if lost(T) { continue }
             guard let q = solve(L, T, cap: 250000).path else { continue }
             if q.count + 1 <= min(con, p.count + dai) && (tot == nil || q.count + 1 < tot!.count) && (q.count < p.count || thong(L, a, [j] + q)) { tot = [j] + q }
+        }
+        if tot == nil && diThong {
+            for j in L.lamps.indices where can(L, a, j) {
+                let T = a.copy(); press(L, T, j); settle(L, T, 1)
+                if lost(T) || T.s.contains(where: { $0.st == St.MAZE && $0.wait != 0 }) { continue }
+                if let q = solve(L, T, cap: 250000).path, q.count + 1 <= min(con, p.count) { return Solution(path: [j] + q, n: r.n) }
+            }
         }
         return tot != nil ? Solution(path: tot, n: r.n) : Solution(path: r.path, n: r.n, cap: r.cap, chan: true)
     }
