@@ -1,10 +1,10 @@
 import UIKit
 
 /** Thẻ luật mới (luatMoi của bản web, demos/ban-app-21-12/game.html): hiện một lần khi tới màn có luật đó, hình trước chữ sau.
- *  Màu tím đã gặp ở màn 5 nên màn 11 chỉ nhắc lại ("Còn nhớ không?"). Bấm "Hiểu rồi" mới ghi là đã xem (Prefs "lm_<luật>"). */
+ *  Level 10 dạy pha màu cam; mạng nhện được dạy ở lần vướng đầu tiên (GameView). Tím, cổng và vòng nấm đã gặp trước nên chỉ nhắc lại ("Còn nhớ không?"). Bấm "Hiểu rồi" mới ghi là đã xem (Prefs "lm_<luật>"). */
 enum TheLuat {
     /** Màn (đếm từ 0) → luật. */
-    static let LUAT_MOI: [Int: String] = [5: "dom", 9: "mang", 10: "tim", 15: "xanh", 30: "gio", 40: "mui", 50: "cong", 60: "vong", 70: "tach", 80: "nen"]
+    static let LUAT_MOI: [Int: String] = [5: "dom", 9: "cam", 10: "tim", 15: "xanh", 30: "gio", 40: "mui", 50: "cong", 60: "vong", 70: "tach", 80: "nen"]
 
     /** Luật cần báo ở màn li (nil: màn này không có luật mới hoặc đã xem). */
     static func can(_ li: Int) -> String? {
@@ -13,9 +13,9 @@ enum TheLuat {
     }
 
     static func the(_ k: String, xong: @escaping () -> Void) -> UIView {
-        let chu = Ui.text(19, bold: true, color: Ui.TEXT, center: true, Chu.T("lm_" + k))
+        let chu = Ui.text(19, bold: true, color: Ui.TEXT, center: true, k == "cam" ? BangLuat.s("cam") : Chu.T("lm_" + k))
         let nut = Ui.nut(Chu.T("hieu"), chinh: true) { Prefs.set("lm_" + k, 1); xong() }
-        return Ui.card(Chu.T(k == "tim" ? "nhaclai" : "luatmoi"), [LuatHinh(k), chu, nut])
+        return Ui.card(Chu.T(["tim", "cong", "vong"].contains(k) ? "nhaclai" : "luatmoi"), [LuatHinh(k), chu, nut])
     }
 }
 
@@ -82,6 +82,7 @@ final class LuatHinh: UIView {
         switch k {
         case "dom": return [dom([1, 1, 1, 1, 0]), mui(), anh("deny1", 92)]
         case "mang": return [mang(), mui(), dom([1, 1, 2])]
+        case "cam": return pha(0, 3, 4)
         case "tim": return pha(0, 2, 5)
         case "xanh": return pha(3, 2, 1)
         case "gio": return [doi("deny1", "dongho", 56, -10, lat: true), mui(), anh("deny0", 84, toi: true)]

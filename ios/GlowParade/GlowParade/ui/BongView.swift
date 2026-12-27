@@ -16,6 +16,8 @@ final class BongView: UIView {
     private var a: CGFloat = 0
     private var vi = 2, tx: CGFloat = 0
     private var khung = CGRect.zero
+    /** Lời giới thiệu Gợi ý (vi 5); nhớ lại để lúc ẩn dần chữ không đổi chỗ xuống dòng. */
+    private var laGoiY = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,24 +50,29 @@ final class BongView: UIView {
                 s.addAttribute(.font, value: UIFont.systemFont(ofSize: co, weight: v != nil ? .black : .heavy), range: r)
             }
             chu.attributedText = s
-            cauCu = moi; a = 0
+            cauCu = moi; a = 0; laGoiY = b.vi == 5
         }
         let step = CGFloat(dt / 0.22)
         a = !moi.isEmpty ? min(1, a + step) : max(0, a - step)
         if a <= 0 { alpha = 0; if moi.isEmpty { cauCu = "" }; return }
         let pad = dp(hep ? 11 : 14), padY = dp(hep ? 7 : 9), G = dp(13)
-        let maxW = max(40, min(dp(290), W - dp(16)) - 2 * pad)
+        let maxW = max(40, min(laGoiY ? W : dp(290), W - dp(16)) - 2 * pad)   // lời giới thiệu Gợi ý: rộng hết màn để nằm gọn một dòng khi được
         let sz = chu.sizeThatFits(CGSize(width: maxW, height: .greatestFiniteMagnitude))
-        let tw = min(maxW, ceil(sz.width) + 1)
+        var tw = min(maxW, ceil(sz.width) + 1)
+        if laGoiY, sz.height > dp(30) {   // phải xuống dòng thì chia hai dòng đều nhau, không để rớt một chữ
+            while tw > dp(120), chu.sizeThatFits(CGSize(width: tw - 4, height: .greatestFiniteMagnitude)).height <= sz.height + 0.5 { tw -= 4 }
+        }
         let th = ceil(chu.sizeThatFits(CGSize(width: tw, height: .greatestFiniteMagnitude)).height)
         let w = tw + 2 * pad, h = th + 2 * padY
         if let b = b, !moi.isEmpty {
             var v = b.vi, ax = neo.x, ay = neo.y
-            if v == 3 { ay = min(sv.bounds.height - dp(6), neo.y - dp(4)); v = 0 }
+            if v == 3 || v == 5 { ay = min(sv.bounds.height - dp(6), neo.y - dp(4)); v = 0 }
             else if v == 2 { ax = W / 2; ay = dp(10) }
+            if v == 4 { ax = W / 2 }
             var duoiNeo = v == 1
             var top: CGFloat = 0
             if v == 2 { top = tren + dp(10) }
+            else if v == 4 { top = duoi - h - dp(6); v = 2 }
             else if !duoiNeo { top = ay - h - G; if top < tren + dp(6) { duoiNeo = true } }
             if duoiNeo && v != 2 { top = ay + G + (b.tay ? cs * 1.75 : 0) }
             if v != 2 { top = min(max(top, tren + dp(6)), max(tren + dp(6), duoi - h - dp(6))) }

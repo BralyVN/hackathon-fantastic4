@@ -218,6 +218,22 @@ final class Sfx {
         p.play()
     }
 
+    #if DEBUG
+    /// -thuAm 1: phát lần lượt từng tiếng rồi in ra máy có phát thật không (đo cường độ sau 0,12 giây).
+    func thuAm() {
+        let se = AVAudioSession.sharedInstance()
+        print("AM phien", se.category.rawValue, "loa", se.currentRoute.outputs.map { $0.portType.rawValue }, "am luong", se.outputVolume, "on", on, "nhac", nhacOn, music?.isPlaying ?? false, "so tieng", pools.count)
+        for (n, k) in pools.keys.sorted().enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(n) * 0.5) { [weak self] in
+                guard let p = self?.pools[k]?.first else { print("AM", k, "KHONG CO TRINH PHAT"); return }
+                p.isMeteringEnabled = true; self?.play(k)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { p.updateMeters(); print("AM", k, "dang phat", p.isPlaying, "giay", p.currentTime, "do to", p.averagePower(forChannel: 0), "so", self?.pools[k]?.count ?? 0) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(pools.count) * 0.5 + 1) { print("AM HET") }
+    }
+    #endif
+
     func startMusic() {
         guard nhacOn else { return }
         if music == nil {

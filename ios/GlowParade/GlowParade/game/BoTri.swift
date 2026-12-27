@@ -4,14 +4,14 @@
 import UIKit
 
 enum BoTri {
-    /** Đèn cao bao nhiêu ô (màn 97 có đèn hẹn giờ nằm chật nên thấp hơn). */
-    static func cao(_ l: Lamp, _ li: Int) -> CGFloat { li == 96 && l.han > 0 ? 0.98 : 1.14 }
+    /** Đèn cao bao nhiêu ô: một cỡ cho mọi đèn ở mọi màn (CD của bản Home 6). */
+    static func cao(_ l: Lamp, _ li: Int) -> CGFloat { CGFloat(CAO) }
+    private static let CAO = 1.05
     static func chan(_ l: Lamp) -> CGPoint { CGPoint(x: l.chanX, y: l.chanY) }
     static func than(_ l: Lamp, _ li: Int) -> CGPoint { CGPoint(x: CGFloat(l.chanX), y: CGFloat(l.chanY) - cao(l, li) * 0.502) }
-    static func lechNen(_ l: Lamp) -> CGFloat { l.nen ? 0.56 : 0.425 }
 
     // ---------- chỗ đứng của đèn ----------
-    private struct Cho { let id: Int; let x, y, mid: Double; let side: Int; let cost: Double }
+    private struct Cho { let id: Int; var x, y, mid: Double; var side: Int; let cost: Double }
     /** Mỗi đèn có vài chỗ đứng được (sau lưng ô đậu hoặc bên cạnh); chọn bộ ít che cửa, lối đi, đàn và đèn khác nhất. */
     static func dat(_ L: Level, _ li: Int) {
         let W = L.W, H = L.H, hx = Double(L.exit % W) + 0.5
@@ -84,35 +84,121 @@ enum BoTri {
             for p in sets[i] { let gp = gia(p, j); for q in sets[j] { let s = gp + gia(q, i) + dung(p, q); if s < low { low = s; ca = p; cb = q } } }
             neo[i] = ca; neo[j] = cb
         } } }
-        for case let a? in neo {
-            let l = L.lamps[a.id]
-            l.phia = a.side
-            l.chanX = a.x; l.chanY = a.y - (li == 96 && l.han > 0 ? 0.24 : 0)
-            var diem: [Double] = []
-            for dir in [-1, 1] {
-                let X = a.x + Double(dir) * Double(lechNen(l)), Y = a.y - 0.34
-                var s: Double = dir == a.side ? 0 : l.nen && a.side != 0 ? 12 : 0.7
-                if !l.nen && (X < 0.64 || X > Double(W) - 0.64) { s += 40 }
-                if Y < 1.25 && abs(X - hx) < 1.35 { s += 10 }
-                for case let b? in neo where b.id != a.id { s += 30 * max(0, 1 - hypot((b.x - X) / 0.77, (b.mid - Y) / 0.94)) }
-                diem.append(s)
+        var cho = neo.map { $0! }
+        choNhan(L, &cho)
+        datChan(L, &cho)
+        for a in cho { let l = L.lamps[a.id]; l.phia = a.side; l.chanX = a.x; l.chanY = a.y }
+        for a in cho where L.lamps[a.id].nen { L.lamps[a.id].cho = choNen(L, cho, a.id) }   // nến theo cột đèn, không bao giờ ngược lại
+    }
+
+    /** layoutLabels8: đèn nào có ô công thức hay đồng hồ thì chừa sẵn chỗ phía trên, kể cả lúc ô chưa hiện. */
+    private static func choNhan(_ L: Level, _ cho: inout [Cho]) {
+        let W = L.W, hx = Double(L.exit % W) + 0.5
+        let pha = Set(L.flo.filter { (1...3).contains($0) }.map { Engine.MIX[$0]![2] })
+        func loi(_ i: Int) -> Bool { i >= 0 && i < L.N && !L.wall[i] }
+        for (id, l) in L.lamps.enumerated() {
+            l.coCT = false
+            if l.han > 0 || !pha.contains(l.c) { continue }
+            l.coCT = true
+            let a = cho[id], X = Double(l.i % W) + 0.5, Y = Double(l.i / W) + 0.5
+            if a.side != 0 {
+                // hai đèn chung một dải đất hẹp dưới ngã tư: đèn trên sang dải đối diện nếu còn trống
+                if loi(l.i + a.side - W) && !loi(l.i - a.side) && !loi(l.i - a.side + W)
+                    && cho.contains(where: { $0.side == a.side && L.lamps[$0.id].i == l.i + 2 * W })
+                    && !cho.contains(where: { abs($0.x - X + Double(a.side)) < 0.9 && abs($0.y - Y) < 2 }) { cho[id].side = -a.side }
+            } else if !loi(l.i - 2 * W) && a.y < 1.8 && abs(a.x - hx) < 1.71 {
+                cho[id].x = hx + (a.x > hx ? 1 : a.x < hx ? -1 : 0) * 1.71
             }
-            l.ben = diem[0] < diem[1] ? -1 : 1
         }
+    }
+    /** Phần đá chân đèn nhô về phía lối đi (ô), đo riêng từng kiểu đèn: đèn bên trái lối, đèn bên phải lối. */
+    private static let MEP: [[Double]] = [[0.193, 0.210, 0.195, 0.193, 0.193, 0.195], [0.191, 0.175, 0.192, 0.193, 0.193, 0.192]]
+    /** alignLampFeet8: chân đá của mọi đèn đặt sát mép đường. */
+    private static func datChan(_ L: Level, _ cho: inout [Cho]) {
+        let W = L.W
+        func tuong(_ i: Int) -> Bool { i >= 0 && i < L.N && L.wall[i] }
+        for k in cho.indices {
+            var a = cho[k]
+            let l = L.lamps[a.id], dir = a.side, hang = Double(l.i / W)
+            l.khungX = nil
+            if dir == 0 { a.y = hang + 0.11 }
+            else {
+                let X = Double(l.i % W) + 0.5, Y = hang + 0.5, o = l.i + dir, d = Double(dir), nhan = l.han > 0 || l.coCT
+                a.y = min(a.y, Y + (tuong(l.i + W) ? 0.16 : 0.45))
+                if nhan && tuong(l.i - W) && tuong(o - W) { a.y = min(a.y, Y + 0.18) }
+                let ngan = nhan && !tuong(o - W), dao = ngan && !tuong(o + W)
+                if ngan { a.y = Y + (dao ? 0.38 : 0.49) }
+                let hep = l.nen && o % W > 0 && o % W < W - 1 && !tuong(o + dir)
+                l.khungX = X + d * (ngan ? (dao ? 0.55453 : 0.57112) : hep ? 0.62 : 0.64)
+                a.x = X + d * (0.39 + 0.0045 + MEP[dir > 0 ? 1 : 0][l.c])
+            }
+            a.mid = a.y - 0.502 * CAO
+            cho[k] = a
+        }
+    }
+    /** placeCandle8: chỗ cây nến (tính một lần theo ô), quai quay ra ngoài, không lấn lối đi. */
+    private static func choNen(_ L: Level, _ cho: [Cho], _ id: Int) -> ChoNen {
+        let a0 = cho[id], x = a0.x, y = a0.y, side = a0.side, W = L.W, sc = ChoNen.CO, c = L.lamps[id].c, i0 = L.lamps[id].i
+        let giua = y - 0.30 * sc
+        var ds: [(cost: Double, n: ChoNen)] = []
+        func tuong(_ i: Int) -> Bool { i >= 0 && i < L.N && L.wall[i] }
+        func moi(_ a: Double, _ b: Double, _ dir: Int, _ c0: Double, goc: Bool = false) {
+            var cost = c0
+            let nw = 0.265 * sc, nh = 0.324 * sc, mid = b - 0.024 * sc
+            for i in 0..<L.N where !L.wall[i] {
+                let ux = Double(i % W) + 0.5, row = i / W
+                if goc && i == i0 {   // góc bo tròn: thử riêng chân cốc và quai với mép đường
+                    let dx = (a - ux) * Double(dir) - 0.014, dy = Double(row) + 0.486 - mid - nh
+                    if dx <= nw || dy <= 0 || min(hypot(dx - 0.15, dy), hypot(dx - nw, dy + 0.08)) < 0.418 + 0.05 + 0.018 { return }
+                    continue
+                }
+                let tren = side == 0 && row == i0 / W
+                let de = min(0.535 + nw - abs(a - ux), (tren ? 0.5 : 0.535) + nh - abs(mid - Double(row) - 0.5))
+                if de > 1e-8 { cost += 100 + de * 100 }
+            }
+            if b < 1.35 && abs(a - Double(L.exit % W) - 0.5) < 1.45 { cost += 50 }
+            for o in cho where o.id != id && abs(a - o.x) < 0.72 && abs(b - o.mid) < 0.96 { cost += 50 }
+            ds.append((cost, ChoNen(a: CGFloat(a), b: CGFloat(b), dir: dir, nuaRong: CGFloat(nw), nuaCao: CGFloat(nh), mid: CGFloat(mid), day: CGFloat(y), thang: side == 0 && !goc)))
+        }
+        let dau = side != 0 ? side : 1
+        for dir in [dau, -dau] {
+            let bias: Double = side != 0 && dir != side ? 4 : 0, d = Double(dir)
+            let dx = (dir < 0 ? [0.413, 0.397, 0.414, 0.416, 0.416, 0.413] : [0.415, 0.433, 0.416, 0.416, 0.416, 0.413])[c] + 0.094
+            if side == 0 && tuong(i0 - W) && tuong(i0 + dir) { moi(x + d * dx, giua, dir, 0, goc: true) }
+            let voi = side != 0 ? dx : [0.565, 0.505, 0.535, 0.53, 0.54, 0.555][c], cy = side != 0 ? giua : giua - 0.115
+            moi(x + d * voi, cy, dir, bias + 2)
+            moi(x + d * (voi - 0.025), cy, dir, bias + 3)
+        }
+        var tot = ds[0]
+        for q in ds.dropFirst() where q.cost < tot.cost { tot = q }
+        return tot.n
     }
 
     // ---------- đồng hồ đếm lượt ----------
-    /** Tâm và cỡ viên đồng hồ (ô): trên đỉnh đèn; màn 92 đặt dưới chân, màn 97 đè lên chân vì phía trên chật. */
+    /** Tâm và cỡ viên đồng hồ (ô): luôn trên đỉnh đèn, rộng bằng ô công thức (timerPlate8). */
     static func dongHo(_ l: Lamp, _ li: Int, _ cs: CGFloat) -> CGRect {
-        let w = li == 96 ? 0.66 : min(0.88, max(0.81, 30 / cs)), h = w * 0.6, y = CGFloat(l.chanY)
-        let b = li == 91 ? y + 0.28 : li == 96 ? y - 0.125 : y - 1.405
-        return CGRect(x: CGFloat(l.chanX) - w / 2, y: b - h / 2, width: w, height: h)
+        let nap = dinhNap(l, li), w = 4.17 * NUA_CT, h = w * 0.58, b = nap.y - kheNhan(cs) - h / 2 - 0.03 * w
+        return CGRect(x: nap.x - w / 2, y: b - h / 2, width: w, height: h)
     }
-    /** Đẩy hình con đàn vòng quanh viên đồng hồ khi nó lượn qua, để không che số. */
-    static func tranhDongHo(_ L: Level, _ li: Int, _ cs: CGFloat, _ x0: CGFloat, _ y0: CGFloat, _ z: CGFloat) -> CGPoint {
+    /** clearLabels8: đẩy hình con đàn vòng quanh cây nến, đồng hồ và ô công thức khi nó lượn qua. hienCT: ô công thức của đèn này có đang hiện không. */
+    static func tranhNhan(_ L: Level, _ li: Int, _ cs: CGFloat, _ x0: CGFloat, _ y0: CGFloat, _ z: CGFloat, hienCT: (Lamp) -> Bool) -> CGPoint {
         var x = x0, y = y0
-        for l in L.lamps where l.han > 0 {
-            let r = dongHo(l, li, cs), end = (r.width - r.height) / 2
+        if L.coNen { for l in L.lamps {
+            guard let t = l.cho else { continue }
+            // nến đứng thẳng hàng trên lối ngang: vòng quanh cả cặp đèn và nến
+            let vx = CGFloat(l.chanX)
+            let trai = t.thang ? min(vx - 0.31, t.a - t.nuaRong) : t.a - t.nuaRong, phai = t.thang ? max(vx + 0.31, t.a + t.nuaRong) : t.a + t.nuaRong
+            let tren = t.thang ? t.day - 0.98 : t.mid - t.nuaCao
+            let dx = x - max(trai, min(phai, x)), dy = y - max(tren, min(t.day, y)), d = hypot(dx, dy), lim = 0.03 + 0.626 * z
+            if d >= lim + 0.08 { continue }
+            let push = d < lim - 0.08 ? lim - d : pow(lim + 0.08 - d, 2) / 0.32
+            if d < 0.001 { y = y < (tren + t.day) / 2 ? tren - lim : t.day + lim } else { x += dx * push / d; y += dy * push / d }
+        } }
+        for l in L.lamps where l.han > 0 || l.coCT {
+            if l.han == 0 && !hienCT(l) { continue }
+            let r: CGRect
+            if l.han > 0 { r = dongHo(l, li, cs) } else { let q = congThuc(l, li, cs: cs); r = CGRect(x: q.x - 2.085 * q.h, y: q.y - 1.14 * q.h, width: 4.17 * q.h, height: 2.28 * q.h) }
+            let end = (r.width - r.height) / 2
             let dx = x - r.midX - max(-end, min(end, x - r.midX)), dy = y - r.midY, d = hypot(dx, dy)
             let lim = r.height * 0.55 + 0.626 * z + 0.025
             if d >= lim + 0.08 { continue }
@@ -123,42 +209,23 @@ enum BoTri {
     }
 
     // ---------- công thức màu trên đỉnh đèn ----------
+    /** Nửa chiều cao ô công thức: một cỡ cho mọi màn. */
+    private static let NUA_CT: CGFloat = 0.18
+    /** Khe giữa nắp đèn và nhãn phía trên. */
+    private static func kheNhan(_ cs: CGFloat) -> CGFloat { min(0.064, max(0.045, 1.85 / cs)) }
     /** Đỉnh nắp đèn. */
-    static func dinhNap(_ l: Lamp, _ li: Int) -> CGPoint {
-        let s = cao(l, li) / 252
-        return CGPoint(x: CGFloat(l.chanX) + (l.c == 1 ? 5 * s : 0), y: CGFloat(l.chanY) - 222.5 * s)
+    static func dinhNap(_ l: Lamp, _ li: Int) -> CGPoint { CGPoint(x: CGFloat(l.chanX), y: CGFloat(l.chanY) - 222.5 * cao(l, li) / 252) }
+    /** recipeAnchor: ô công thức (tâm x, y và nửa chiều cao) luôn nằm ngay trên nắp đèn. */
+    static func congThuc(_ l: Lamp, _ li: Int, cs: CGFloat) -> (x: CGFloat, y: CGFloat, h: CGFloat) {
+        let nap = dinhNap(l, li)
+        return (nap.x, nap.y - kheNhan(cs) - 1.14 * NUA_CT, NUA_CT)
     }
-    /** Chỗ đặt viên công thức (tâm x, y và nửa chiều cao): ngay trên nắp, chỉ dịch ngang hoặc nhỏ lại khi trên nắp có vật khác. */
-    static func congThuc(_ L: Level, _ l: Lamp, _ li: Int, cs: CGFloat, ox: CGFloat, vw: CGFloat) -> (x: CGFloat, y: CGFloat, h: CGFloat) {
-        let nap = dinhNap(l, li), gap = min(0.145, min(6, max(4, 0.10 * cs)) / cs), R = min(min(12.5, max(10.5, 0.19 * cs)) / cs, 0.24)
-        let nha = CGFloat(L.exit % L.W) + 0.5
-        var best = CGFloat.infinity, kq = (x: nap.x, y: nap.y - gap - 1.14 * R, h: R)
-        for sc: CGFloat in [1, 0.86, 0.76, 0.69] {
-            let r = R * sc, half = 2.085 * r, under = 1.14 * r, b = nap.y - gap - under, pad = half + 3 / cs
-            let left = pad - ox / cs, right = (vw - ox) / cs - pad
-            for dx: CGFloat in [0, -0.1, 0.1, -0.15, 0.15, -0.2, 0.2, -0.25, 0.25, -0.3, 0.3, -0.4, 0.4, -0.5, 0.5, -0.64, 0.64, -0.78, 0.78, -0.90, 0.90] {
-                let a = max(left, min(right, nap.x + dx))
-                var s = abs(a - nap.x) + (1 - sc) * 3
-                func tranh(_ u: CGFloat, _ v: CGFloat, _ rx: CGFloat, _ ry: CGFloat) {
-                    let d = max(abs(a - u) / rx, abs(b - v) / ry)
-                    if d < 1 { s += 5 + (1 - d) * 20 }
-                }
-                tranh(nha, -0.02, 1.18 + half, 1.12 + under)
-                for o in L.lamps where o !== l {
-                    let q = than(o, li), c = chan(o), n = dinhNap(o, li)
-                    tranh(q.x, q.y, half + 0.37, under + 0.43); tranh(c.x, c.y - 0.12, half + 0.24, under + 0.17); tranh(n.x, n.y, half + 0.12, under + 0.12)
-                    if o.han > 0 { let t = dongHo(o, li, cs); tranh(t.midX, t.midY, half + t.width * 0.53 + 0.06, under + t.height * 0.57 + 0.06) }
-                    else if o.nen { tranh(c.x + CGFloat(o.ben) * lechNen(o), c.y - 0.33, half + 0.21, under + 0.34) }
-                }
-                for w in L.swarms { tranh(CGFloat(w.i % L.W) + 0.5, CGFloat(w.i / L.W) + 0.44, half + 0.48, under + 0.42) }
-                for i in 0..<L.N where L.web[i] || L.flo[i] != 0 || L.cong[i] || L.vong.contains(i) { tranh(CGFloat(i % L.W) + 0.5, CGFloat(i / L.W) + 0.5, half + 0.34, under + 0.38) }
-                if s < best { best = s; kq = (a, b, r) }
-                if s == 0 { break }
-            }
-            if best < 1 { break }
-        }
-        return kq
-    }
+}
+
+/** Chỗ cây nến (ô): a, b tâm; dir hướng quai; day chân cột đèn; thang: đứng trên lối ngang, không ở góc. */
+struct ChoNen {
+    static let CO = 0.92
+    let a, b: CGFloat, dir: Int, nuaRong, nuaCao, mid, day: CGFloat, thang: Bool
 }
 
 /** Đồ trang trí tĩnh của một màn. vung: khung nhìn tính bằng ô, dayO: mép trên hàng nút dưới (ô). */
@@ -191,9 +258,9 @@ struct TrangTri {
             let c = BoTri.chan(l)
             giu(c.x, c.y - 0.59, 0.54, 0.81)
             if l.han > 0 { let t = BoTri.dongHo(l, li, cs); giu(t.midX, t.midY, t.width * 0.53 + 0.12, t.height * 0.56 + 0.12) }
-            else if l.nen { giu(c.x + CGFloat(l.ben) * BoTri.lechNen(l), c.y - 0.33, 0.33, 0.46) }
+            else if let n = l.cho { giu(n.a, n.b, 0.33, 0.46) }
             if pha.contains(l.c) {
-                let r = BoTri.congThuc(L, l, li, cs: cs, ox: ox, vw: size.width)
+                let r = BoTri.congThuc(l, li, cs: cs)
                 giu(r.x, r.y, max(0.28, 2.09 * r.h) + 0.13, max(0.28, 1.15 * r.h) + 0.13)
             }
         }

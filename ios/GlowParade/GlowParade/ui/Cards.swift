@@ -31,10 +31,9 @@ enum Cards {
         let last = p.soThang() == lv.count && moi
         // bản web: cuoi = đang ở màn cuối → bỏ nút "Chơi màn n+1"
         let cuoi = i >= lv.count - 1
-        // 5 màn dạy luật, lần đầu: chỉ có nút Màn tiếp; xong màn 5 thì ra khu vườn lần đầu
-        let dau = tay && cv && !(i == 4 && (0...4).allSatisfy { p.stars($0) > 0 })
+        // xong Level 10 lần đầu thì nút chính đưa ra khu vườn
         let vung = r.vung > 0 && !(tay && cv)
-        let dau5 = i == 4 && cv && !dau
+        let dau10 = i == Progress.N_VUON - 1 && cv && p.xongDau
         let realm = 2 * ((i / 20) % 5)   // F33: thẻ nhuộm theo chủ đề màn (Theme.so)
         let man = CaiDat.manHinh(app)
         let rongThe = min(dp(420), man.width) - dp(20)
@@ -55,28 +54,25 @@ enum Cards {
             thuong = Ui.text(14, bold: true, color: UIColor(hex: "#BACCF0"), center: true, cu >= 3 ? Chu.T("dat3") : Chu.T("kyluc", ["n": cu]))
         }
 
-        // dòng phụ màn dạy (.xd62) + F36: Màn 5 thêm dòng xanh "Đèn góc vườn · n/5" / "Đã thắp sáng cả góc vườn!"
+        // 5 level đầu: điều vừa học, rồi tên level kế; Level 5 nhắc lại cả năm điều đã biết
         var xd: UIView? = nil
-        if tay {
-            let s = UIStackView(); s.axis = .vertical; s.spacing = dp(2)
-            let a = Ui.text(15, bold: true, color: UIColor(hex: "#F6E7C4"), center: true, Chu.T("xongday"))
+        if tay && i < Hud.SO_DAY {
+            let s = UIStackView(); s.axis = .vertical; s.spacing = dp(4)
+            let a = Ui.text(15, bold: true, color: UIColor(hex: "#F6E7C4"), center: true, Chu.at("mt_giai", i))
             Ui.shadow(a, UIColor(hex: "#7A071027"), dy: dp(1), r: dp(2))
             s.addArrangedSubview(a)
-            if i == 4 {
-                let n = (0...4).filter { p.stars($0) > 0 }.count
-                s.addArrangedSubview(Ui.text(13, bold: true, color: UIColor(hex: "#B1F0CC"), center: true, n >= 5 ? Chu.T("dv5h") : Chu.T("dv5", ["n": n])))
-            }
+            s.addArrangedSubview(Ui.text(13, bold: true, color: UIColor(hex: "#D9F6E7C4"), center: true,
+                                         i < Hud.SO_DAY - 1 ? Chu.T("mt_tiep", ["t": Chu.at("mt_ten", i + 1)]) : Chu.T("mt_hoc")))
             xd = s
         }
 
         // F54: thắp trọn một góc lần đầu, góc còn ô đất trống đã mở và có món đặt được ngay thì mời ra vườn trang trí (mỗi góc một lần)
         let gocK = i / 5, khuK = gocK / 4
-        let trongK = (gocK * 3...gocK * 3 + 2).filter { p.moO($0) && p.monO($0) == nil }
-        let keo = r.vung > 0 && !last && i != lv.count - 1 && !cv && !p.daKeo(gocK) && !trongK.isEmpty && p.muaDuoc(khuK)
+        let keo = r.vung > 0 && !last && i != lv.count - 1 && !cv && !p.daKeo(gocK) && p.datDuocHome(khuK)
         var keoL: UILabel? = nil
         if keo {
             p.keo(gocK)
-            let l = Ui.text(14.5, bold: true, color: UIColor(hex: "#FFE2A0"), center: true, Chu.T("keo_l", ["g": Chu.at("goc", gocK % 4), "n": trongK.count]))
+            let l = Ui.text(14.5, bold: true, color: UIColor(hex: "#FFE2A0"), center: true, Chu.T("keo_l", ["n": p.choTrong(khuK)]))
             keoL = l
         }
 
@@ -84,19 +80,18 @@ enum Cards {
         let nut = UIStackView(); nut.axis = .vertical; nut.spacing = dp(9); nut.alignment = .fill
         var phu: UIView? = nil
         if keo {
-            nut.addArrangedSubview(Nut(Chu.T("keo_b"), kieu: .mat, icon: nil) { app.showCard(nil); veNha() })
+            nut.addArrangedSubview(Nut(Chu.T("keo_b"), kieu: .mat, icon: nil) { app.showCard(nil); HomeMoi.moTrang = true; veNha() })
             phu = NutPhu(realm: realm, Chu.T("vaoman", ["n": i + 2]), icon: nil, on: tiepF)
         } else if !cuoi {
-            // F36/F39: Màn 5 nút chính là "Tiếp"
-            if dau5 { nut.addArrangedSubview(Ui.nut62(Chu.T("tiep"), chinh: true) { app.showCard(nil); veNha() }) }
-            else { nut.addArrangedSubview(Ui.nut62(Chu.T(i == 4 ? "tiep" : "vaoman", ["n": i + 2]), chinh: true, on: tiepF)) }
+            if dau10 { nut.addArrangedSubview(Ui.nut62(Chu.T("tiep"), chinh: true) { app.showCard(nil); veNha() }) }
+            else { nut.addArrangedSubview(Ui.nut62(Chu.T("vaoman", ["n": i + 2]), chinh: true, on: tiepF)) }
         }
         // anh Khải 19/12: nút phụ "Về vườn" thành "Chơi lại"; về vườn bằng nút Home (bản Android đặt ở góc trái trên màn hình)
         // bản 21/12 (§1.3): màn dạy không có nút "Chơi lại" ((finale || led()) && !preview); nút chữ không còn biểu tượng
-        if !dau && !keo && !tay { phu = NutPhu(realm: realm, Chu.T("choilai"), icon: nil) { app.showCard(nil); choiLai() } }
+        if !keo && !tay { phu = NutPhu(realm: realm, Chu.T("choilai"), icon: nil) { app.showCard(nil); choiLai() } }
         if let f = phu { nut.addArrangedSubview(f) }
-        // bản 22/12 (§2.9): nút Home ở góc trái trên màn hình, đúng chỗ và đúng kiểu phím ← lúc chơi; có cả lần đầu xong Màn 5
-        if !cv || dau5 {
+        // bản 22/12 (§2.9): nút Home ở góc trái trên màn hình, đúng chỗ và đúng kiểu phím ← lúc chơi; có cả lần đầu xong Level 10
+        if !cv || dau10 {
             let h = Phim("xnha", desc: Chu.T("vevuon")) { app.showCard(nil); veNha() }
             if let a = UIImage(named: "hud_pearl_home") { h.ico.image = a; h.tiLe = 0.43 }   // ảnh này không có lề như ảnh của kit
             the.nha = h
@@ -259,8 +254,10 @@ enum Cards {
         else if choiLai || tieu != nil { parts.append(Ui.text(15, color: Ui.CARD_SOFT, center: true, Chu.T("hoilai2"))) }
         // anh Khải 19/12: icon trên nút trong thẻ lúc chơi cùng kiểu phím dưới (xreset_t, xnha_t, xchoi_t)
         let icon = choiLai ? "xreset_t" : (nut != nil ? "xchoi_t" : "xnha_t")
-        parts.append(Cards.nut(app, nut ?? Chu.T(choiLai ? "lai0" : "vevuon"), chinh: true, icon: icon) { app.showCard(nil); co() })
-        parts.append(Ui.nut(Chu.T("tiepchoi8"), chinh: false) { app.showCard(nil) })
+        // anh Thiện 27/12: rời màn (về vườn, màn trước) thì "Chơi tiếp" là nút chính vàng ở trên, nút rời đi là nút phụ tím
+        let lam = Cards.nut(app, nut ?? Chu.T(choiLai ? "lai0" : "vevuon"), chinh: choiLai, icon: icon) { app.showCard(nil); co() }
+        let tiep = Ui.nut(Chu.T("tiepchoi8"), chinh: !choiLai) { app.showCard(nil) }
+        parts += choiLai ? [lam, tiep] : [tiep, lam]
         return Ui.card(title, parts)
     }
 
@@ -429,10 +426,25 @@ enum Cards {
 
     // MARK: - Phần dùng chung của các thẻ
 
-    /** Chưa ra khu vườn lần nào (chuaVuon của MainActivity): chưa thắng màn nào sau 5 màn dạy luật. */
+    /** Chưa ra khu vườn lần nào. */
+    /** Bảng nhỏ khi chạm bộ đếm: kiếm và tiêu hạt sương thế nào. */
+    static func hatSuong(_ app: AppHost) -> UIView {
+        let g = { (n: Int) in "💧\(n)" }
+        func dong(_ s: String) -> UILabel { Ui.text(14, color: Ui.TEXT, s) }
+        let cot = UIStackView(); cot.axis = .vertical; cot.spacing = dp(4); cot.alignment = .fill
+        for v in [Ui.text(15, bold: true, color: Ui.GOLD, Chu.T("cachco")), dong(Chu.T("h1", ["a": g(Progress.THUONG[1]), "b": g(Progress.THUONG[3])])), dong(Chu.T("h2")),
+                  dong(Chu.T("h3", ["a": g(Progress.THUONG_VUNG)])), dong(Chu.T("h4"))] { cot.addArrangedSubview(v) }
+        cot.setCustomSpacing(dp(10), after: cot.arrangedSubviews.last!)
+        cot.addArrangedSubview(Ui.text(15, bold: true, color: Ui.GOLD, Chu.T("dungde")))
+        cot.addArrangedSubview(dong(Chu.T("h5", ["a": g(Progress.DO[0].gia)])))
+        if !Progress.GY_VOHAN { cot.addArrangedSubview(dong(Chu.T("h6", ["a": g(Progress.GIA_GY)]))) }
+        cot.addArrangedSubview(dong(Chu.T("h7", ["n": Progress.THEM, "a": g(Progress.GIA_DOM)])))
+        let card = Ui.card(Chu.T("hat"), [cot, Ui.nut(Chu.T("xong"), chinh: true) { app.showCard(nil) }])
+        card.onBack = { app.showCard(nil) }
+        return card
+    }
     static func chuaVuon(_ app: AppHost) -> Bool {
-        let p = app.progress
-        return !(p.vi.has("vv") || (5..<max(5, app.levels.count)).contains { p.stars($0) > 0 })
+        app.progress.chuaVuon
     }
 
     /** Hình các đàn đom đóm (ảnh dd<màu>0, cao 74 như domMat của bản web), tự thu nhỏ khi nhiều đàn không đủ chỗ. */
@@ -597,9 +609,9 @@ private final class NutPhu: UIControl {
             CaiDat.co(iv, dp(t == nil ? 30 : 22), dp(t == nil ? 30 : 22)); h.addArrangedSubview(iv)
         }
         if let t = t {
-            let l = Ui.text(17.1, bold: true, color: UIColor(255, 237, 192), center: true, t)
+            let l = Ui.text(17.1, bold: true, color: UIColor(hex: "#FFF8DF"), center: true, t)
             l.numberOfLines = 1; l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = 0.6
-            Ui.shadow(l, UIColor(11, 20, 52), dy: dp(2))
+            Ui.shadow(l, UIColor(hex: "#372457"), dy: dp(1))
             h.addArrangedSubview(l)
             accessibilityLabel = t
         }
@@ -621,19 +633,10 @@ private final class NutPhu: UIControl {
         }
     }
     override func layoutSubviews() { super.layoutSubviews(); layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: dp(15)).cgPath }
-    /** Bản 21/12: viền trong suốt, gờ --ink lệch 3 (nhấn: 1), ánh trong 0 3 5 #fffde24d, bóng 0 5 8 #05081c55; bo 15. */
+    /** Nút phụ mọi hộp thoại đều tím (theo Home 6 của anh Thiện), không còn đổi theo màu khu. */
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        let r = dp(15), go: CGFloat = 3
-        var q = bounds; q.size.height -= go
-        Cards.mau(realm, 5).setFill(); UIBezierPath(roundedRect: q.offsetBy(dx: 0, dy: isHighlighted ? 1 : go), cornerRadius: r).fill()
-        let p = UIBezierPath(roundedRect: q, cornerRadius: r)
-        c.saveGState(); p.addClip()
-        let m7 = Cards.mau(realm, 7), m8 = Cards.mau(realm, 8)
-        c.drawLinearGradient(Cards.gradient([Cards.mau(realm, 6), m7, m8], [0, 0.65, 1]), start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.maxY), options: [])
-        let a = Cards.gradient([UIColor(hex: isHighlighted ? "#38241120" : "#4DFFFDE2"), UIColor(hex: isHighlighted ? "#00241120" : "#00FFFDE2")])
-        c.drawLinearGradient(a, start: CGPoint(x: 0, y: q.minY), end: CGPoint(x: 0, y: q.minY + 6), options: [])
-        c.restoreGState()
+        Nut.ve(c, bounds, .tim, nhan: isHighlighted)
     }
 }
 
